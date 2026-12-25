@@ -1,5 +1,9 @@
 # Agent Floor 3D HQ
 
+![Teaser: four agents typing at their desks and passing messages, with made-up projects](docs/teaser.gif)
+
+[Watch the 5-second video](docs/teaser.mp4)
+
 ![A 3D office at night with small characters working at desks, one per coding agent, using made-up projects](docs/office.jpg)
 
 Watch your Claude Code sessions work in a 3D office instead of staring at a waiting chat. Each project gets its own office, each agent gets a desk, and subagents walk in as new teammates.
