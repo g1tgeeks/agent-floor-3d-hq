@@ -4,12 +4,14 @@
 //   GET  /stream        Server-Sent Events: a `snapshot`, then `event` + `effects`
 //   GET  /state         current world as JSON
 //   POST /reset         clear the floor
+//   GET  /vault         note names, folders and links of the Obsidian vault (read-only, loopback only)
 //   GET  /*             the built web app (dist/)
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { applyEvent, createState, normalizeEvent, sweep, PROTOCOL_VERSION } from '../shared/protocol.js';
+import { DEFAULT_VAULT, scanVault } from './vault.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const MAX_BODY = 256 * 1024;
@@ -30,6 +32,7 @@ export function startServer({
   host = process.env.AGENT_FLOOR_HOST || '127.0.0.1',
   staticDir = resolve(here, '../dist'),
   log = console.log,
+  vaultDir = process.env.AGENT_FLOOR_VAULT || DEFAULT_VAULT,
 } = {}) {
   const state = createState();
   const clients = new Set();
@@ -107,6 +110,20 @@ export function startServer({
 
   const loopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
 
+  // One scan is shared by every request for a few seconds.
+  let vault = null;
+  let vaultAt = 0;
+  function vaultGraph() {
+    if (!vault || Date.now() - vaultAt > 10_000) {
+      vaultAt = Date.now();
+      vault = scanVault(vaultDir).then(
+        (g) => ({ available: true, ...g }),
+        () => ({ available: false, nodes: [], edges: [], hash: '' }),
+      );
+    }
+    return vault;
+  }
+
   const server = createServer(async (req, res) => {
     // DNS-rebinding guard: when bound to loopback, only answer loopback hostnames.
     if (loopback && !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(req.headers.host || '')) {
@@ -143,6 +160,11 @@ export function startServer({
       }
       if (pathname === '/state' && req.method === 'GET') return json(res, 200, state);
       if (pathname === '/health') return json(res, 200, { ok: true, version: PROTOCOL_VERSION, agents: Object.keys(state.agents).length });
+      // Note names are private: never served when the floor is opened to the network.
+      if (pathname === '/vault' && req.method === 'GET') {
+        if (!loopback) return json(res, 404, { error: 'Not found' });
+        return json(res, 200, await vaultGraph());
+      }
       if (pathname === '/reset' && req.method === 'POST') {
         ingest({ type: 'reset' });
         return json(res, 200, { ok: true });

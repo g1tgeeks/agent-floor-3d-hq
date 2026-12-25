@@ -41,6 +41,7 @@ import {
   vendingMachine,
   waterCooler,
 } from './props';
+import { clay } from './materials';
 import { grass, logoMaterial, paving, planks, terrazzo } from './textures';
 import { CORRIDOR, LOBBY_WIDTH, OFFICE_D, SEGMENT, WALL_H, type AmenityKind, type BuildingLayout } from './layout';
 
@@ -410,7 +411,7 @@ export class Building {
 
     if (u.kind !== 'office') {
       const floorMat =
-        u.kind === 'kitchen' ? this.floors.terrazzo : u.kind === 'meeting' ? this.floors.carpetGrey : u.kind === 'games' ? this.floors.rubber : this.floors.planks;
+        u.kind === 'server' ? clay('#3a414d') : u.kind === 'kitchen' ? this.floors.terrazzo : u.kind === 'meeting' ? this.floors.carpetGrey : u.kind === 'games' ? this.floors.rubber : this.floors.planks;
       k.add(floorGeo(u.w, OFFICE_D, u.kind === 'kitchen' ? 2.4 : 2.2), floorMat, u.w / 2, 0.005, zMid, { cast: false });
       this.furnishAmenity(k, u.kind, u.side, u.w, zMid);
     }
@@ -516,7 +517,7 @@ export class Building {
         break;
       }
     }
-    if (kind !== 'booths') plantSmall(k, w / 2 - 0.4, 0, d / 2 - 0.4);
+    if (kind !== 'booths' && kind !== 'server') plantSmall(k, w / 2 - 0.4, 0, d / 2 - 0.4);
     k.pop();
   }
 

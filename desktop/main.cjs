@@ -14,7 +14,8 @@ const PORT = Number(process.env.AGENT_FLOOR_PORT) || 4317;
 const URL = `http://127.0.0.1:${PORT}/?app=1`;
 const startedByHook = process.argv.includes('--from-hook');
 
-app.setName('Agent Floor');
+// A trial copy on another port gets its own name, so it can run beside the live one.
+app.setName(PORT === 4317 ? 'Agent Floor' : `Agent Floor ${PORT}`);
 
 if (!app.requestSingleInstanceLock()) {
   // Another window is already open; it will focus itself (see second-instance).

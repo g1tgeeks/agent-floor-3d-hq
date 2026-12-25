@@ -35,6 +35,7 @@ import { Character, findAgentId, PICK_LAYER } from './Character';
 import { Courier } from './Courier';
 import { computeLayout, SeatBook, type BuildingLayout, type RoomLayout } from './layout';
 import { Building } from './Building';
+import { ServerRoom } from './ServerRoom';
 import { setNightGlow } from './props';
 import { applyThemeToMaterials } from './materials';
 import { prefersReducedMotion } from './motion';
@@ -88,6 +89,8 @@ export class World {
   private agents = new Map<string, Seated>();
   private plan: BuildingLayout | null = null;
   private building = new Building();
+  readonly server: ServerRoom;
+  private pointerPx: Vector2 | null = null;
 
   /** The building's outline, the thing the camera frames. */
   private footprint() {
@@ -136,6 +139,8 @@ export class World {
     // Count draws across every post-processing pass, not just the last one.
     this.renderer.info.autoReset = false;
     container.appendChild(this.renderer.domElement);
+    this.server = new ServerRoom(container);
+    this.scene.add(this.server.root);
 
     // Lights: soft sky fill plus one sun for shadows.
     this.scene.add(this.hemi);
@@ -224,6 +229,7 @@ export class World {
     setDeskLamps(p.lampIntensity);
     setNightGlow(theme === 'dark');
     this.building.setTheme(theme);
+    this.server.setTheme(theme);
     for (const r of this.rooms.values()) r.setTheme(theme);
     this.refreshRooms();
     this.shadowDirty = true;
@@ -274,6 +280,8 @@ export class World {
     this.instantNext = false;
     this.plan = computeLayout(state, this.book);
     this.building.update(this.plan);
+    const serverRoom = this.plan.amenities.find((a) => a.kind === 'server');
+    if (serverRoom) this.server.setRect(serverRoom.rect);
 
     // Rooms
     for (const [id, room] of this.layout) {
@@ -493,6 +501,18 @@ export class World {
     return dist;
   }
 
+  /** Fly over to the server room and its vault graph. */
+  focusServer() {
+    this.autoFrame = false;
+    this.hasFramed = true;
+    this.following = null;
+    const half = Math.tan(((this.camera.fov / 2) * Math.PI) / 180);
+    const dist = Math.max(4.3 / half, 6.6 / (half * this.camera.aspect));
+    const target = this.server.focus.clone();
+    const dir = new Vector3(0.18, 0.82, 1).normalize();
+    this.flyTo(target, target.clone().add(dir.multiplyScalar(dist)), null);
+  }
+
   frameAll(instant = false) {
     const b = this.footprint();
     this.framedKey = `${b.w.toFixed(1)}x${b.d.toFixed(1)}`;
@@ -570,8 +590,13 @@ export class World {
       const r = el.getBoundingClientRect();
       this.pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       this.pointerDirty = true;
+      this.pointerPx = new Vector2(e.clientX - r.left, e.clientY - r.top);
     });
-    el.addEventListener('pointerleave', () => this.setHover(null));
+    el.addEventListener('pointerleave', () => {
+      this.pointerPx = null;
+      this.setHover(null);
+      this.server.hover(null, this.camera);
+    });
     el.addEventListener('pointerdown', (e) => this.downAt.set(e.clientX, e.clientY));
     el.addEventListener('pointerup', (e) => {
       // A click, not the end of a drag.
@@ -657,6 +682,7 @@ export class World {
     if (this.pointerDirty) {
       this.pointerDirty = false;
       this.setHover(this.raycast(this.pointer).agent);
+      this.server.hover(this.pointerPx, this.camera);
     }
 
     this.screenBudget = 10;
@@ -673,6 +699,7 @@ export class World {
     }
     this.building.tick(dt, this.camera);
     this.courier.update(dt);
+    this.server.update(dt, this.reduced, this.camera);
     this.updateCamera(dt);
     this.frameNo++;
     // Recordings refresh shadows every frame so moving shadows never step.
