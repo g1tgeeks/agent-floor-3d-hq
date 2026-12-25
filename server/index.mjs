@@ -26,6 +26,10 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.woff2': 'font/woff2',
+  '.gltf': 'model/gltf+json',
+  '.bin': 'application/octet-stream',
+  '.jpg': 'image/jpeg',
+  '.hdr': 'application/octet-stream',
   '.ico': 'image/x-icon',
 };
 

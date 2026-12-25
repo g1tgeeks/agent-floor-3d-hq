@@ -108,6 +108,15 @@ export class Building {
     rubber: new MeshStandardMaterial({ roughness: 1 }),
   };
 
+  private toyKitchen = true;
+
+  setToyKitchen(on: boolean) {
+    this.toyKitchen = on;
+    this.root.traverse((o) => {
+      if (o.name === 'toyKitchen') o.visible = on;
+    });
+  }
+
   /** Bring the shell in line with the plan. Returns true if anything was built. */
   update(L: BuildingLayout) {
     this.layout = L;
@@ -416,6 +425,7 @@ export class Building {
   private buildUnit(u: Unit, key: string): Section {
     reseed(hash(key));
     const k = new Kit();
+    let extra: Group | null = null;
     const zWall = u.side === 'north' ? OFFICE_D / 2 : -OFFICE_D / 2;
     const zFar = -zWall;
     const zMid = 0;
@@ -440,9 +450,18 @@ export class Building {
       const floorMat =
         u.kind === 'server' ? clay('#3a414d') : u.kind === 'kitchen' ? this.floors.terrazzo : u.kind === 'meeting' ? this.floors.carpetGrey : u.kind === 'games' ? this.floors.rubber : this.floors.planks;
       k.add(floorGeo(u.w, OFFICE_D, u.kind === 'kitchen' ? 2.4 : 2.2), floorMat, u.w / 2, 0.005, zMid, { cast: false });
-      this.furnishAmenity(k, u.kind, u.side, u.tall, u.w, zMid);
+      // The toy kitchen is kept apart so the realistic pantry can stand in for it.
+      if (u.kind === 'kitchen') {
+        const toy = new Kit();
+        this.furnishAmenity(toy, u.kind, u.side, u.tall, u.w, zMid);
+        extra = toy.build();
+        extra.name = 'toyKitchen';
+        extra.visible = this.toyKitchen;
+      } else this.furnishAmenity(k, u.kind, u.side, u.tall, u.w, zMid);
     }
-    return this.add({ key, group: k.build() });
+    const group = k.build();
+    if (extra) group.add(extra);
+    return this.add({ key, group });
   }
 
   private glassRun(k: Kit, x0: number, x1: number, z: number) {

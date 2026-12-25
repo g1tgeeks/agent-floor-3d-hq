@@ -34,6 +34,7 @@ import type { Agent, Effect, WorldState } from '../../shared/protocol';
 import { Character, findAgentId, PICK_LAYER } from './Character';
 import { Courier } from './Courier';
 import { BREAK_DELAY, breakRoute, wantsBreak, wayBack, wayOut, type Step } from './breaks';
+import { Pantry } from './pantry';
 import { computeLayout, SeatBook, type BuildingLayout, type RoomLayout } from './layout';
 import { Building } from './Building';
 import { ServerRoom } from './ServerRoom';
@@ -111,6 +112,8 @@ export class World {
   }
   private book = new SeatBook();
   private planKey = '';
+  private pantry!: Pantry;
+  private realPantry = true;
   private state: WorldState | null = null;
   private theme: ThemeName = 'light';
   private reduced = prefersReducedMotion();
@@ -149,6 +152,8 @@ export class World {
     container.appendChild(this.renderer.domElement);
     this.server = new ServerRoom(container);
     this.scene.add(this.server.root);
+    this.pantry = new Pantry(this.renderer, () => this.setRealisticPantry(this.realPantry));
+    this.scene.add(this.pantry.root);
 
     // Lights: soft sky fill plus one sun for shadows.
     this.scene.add(this.hemi);
@@ -291,6 +296,11 @@ export class World {
     this.building.update(this.plan);
     const serverRoom = this.plan.amenities.find((a) => a.kind === 'server');
     if (serverRoom) this.server.setRect(serverRoom.rect);
+    const kitchen = this.plan.amenities.find((a) => a.kind === 'kitchen');
+    if (kitchen) {
+      this.pantry.setRect(kitchen.rect);
+      this.pantry.show(this.realPantry);
+    }
 
     // Rooms
     for (const [id, room] of this.layout) {
@@ -683,6 +693,14 @@ export class World {
   }
 
   // ---------------------------------------------------------------- frame
+
+  /** Realistic pantry, or the lighter cartoon one. */
+  setRealisticPantry(on: boolean) {
+    this.realPantry = on;
+    this.pantry.show(on && Boolean(this.plan));
+    this.building.setToyKitchen(!(on && this.pantry.ready));
+    this.shadowDirty = true;
+  }
 
   // ---------------------------------------------------------------- coffee breaks
 

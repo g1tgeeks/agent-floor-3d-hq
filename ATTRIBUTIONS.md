@@ -1,0 +1,16 @@
+# Third-party assets
+
+Files in `public/assets/polyhaven/` come from [Poly Haven](https://polyhaven.com) at 1k resolution, downloaded 2026-12-25.
+All are released under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (see https://polyhaven.com/license). Credit is not required; it is recorded here anyway.
+
+| Asset | Type | Source |
+|---|---|---|
+| Bar Chair Round 01 | model | https://polyhaven.com/a/bar_chair_round_01 |
+| Round Wooden Table 01 | model | https://polyhaven.com/a/round_wooden_table_01 |
+| Coffee Cart 01 | model | https://polyhaven.com/a/CoffeeCart_01 |
+| Modern Wooden Cabinet | model | https://polyhaven.com/a/modern_wooden_cabinet |
+| Potted Plant 02 | model | https://polyhaven.com/a/potted_plant_02 |
+| Hanging Industrial Lamp | model | https://polyhaven.com/a/hanging_industrial_lamp |
+| Wood Floor | texture | https://polyhaven.com/a/wood_floor |
+| White Plaster 02 | texture | https://polyhaven.com/a/white_plaster_02 |
+| Studio Small 09 | HDRI | https://polyhaven.com/a/studio_small_09 |

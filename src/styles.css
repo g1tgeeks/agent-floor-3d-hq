@@ -1144,3 +1144,10 @@ button {
   font-size: 12px;
   white-space: pre;
 }
+
+.vault-panel div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 220px;
+}

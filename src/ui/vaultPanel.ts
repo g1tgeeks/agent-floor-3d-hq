@@ -3,6 +3,7 @@ import { hwLines } from '../world/ServerRoom';
 import type { World } from '../world/World';
 
 const HIDE_KEY = 'agent-floor:hide-note-names';
+const PANTRY_KEY = 'agent-floor:simple-pantry';
 const POLL_MS = 15_000;
 
 export function mountVaultPanel(container: HTMLElement, world: World) {
@@ -19,7 +20,8 @@ export function mountVaultPanel(container: HTMLElement, world: World) {
   const go = button('Server room (V)');
   const hide = button('Hide names');
   const row = document.createElement('div');
-  row.append(go, hide);
+  const pantry = button('Simple pantry');
+  row.append(go, hide, pantry);
   const readout = document.createElement('p');
   readout.hidden = true;
   panel.append(legend, readout, row);
@@ -38,6 +40,28 @@ export function mountVaultPanel(container: HTMLElement, world: World) {
     panel.classList.toggle('names-hidden', hidden);
   };
   apply();
+
+  // The lighter cartoon pantry, for when the PC is busy.
+  let simple = false;
+  try {
+    simple = localStorage.getItem(PANTRY_KEY) === '1';
+  } catch {
+    /* storage unavailable */
+  }
+  const applyPantry = () => {
+    world.setRealisticPantry(!simple);
+    pantry.textContent = simple ? 'Realistic pantry' : 'Simple pantry';
+  };
+  applyPantry();
+  pantry.addEventListener('click', () => {
+    simple = !simple;
+    applyPantry();
+    try {
+      localStorage.setItem(PANTRY_KEY, simple ? '1' : '0');
+    } catch {
+      /* still applies for this visit */
+    }
+  });
 
   go.addEventListener('click', () => world.focusServer());
   hide.addEventListener('click', () => {
