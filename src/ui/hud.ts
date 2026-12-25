@@ -49,35 +49,37 @@ export interface HudActions {
   startDemo(): void;
 }
 
+const INSTALL = 'git clone https://github.com/g1tgeeks/agent-floor-3d-hq\ncd agent-floor-3d-hq\nnpm install\nnpm run build';
+
 const SETUP: Record<string, { title: string; steps: { label: string; code: string }[]; note: string }> = {
   claude: {
     title: 'Claude Code',
     steps: [
-      { label: 'Install', code: 'npm i -g agent-floor' },
-      { label: 'Add the hooks to ~/.claude/settings.json', code: 'agent-floor setup claude --write' },
+      { label: 'Install', code: INSTALL },
+      { label: 'Add the hooks to ~/.claude/settings.json', code: 'node bin/agent-floor.mjs setup claude --write' },
     ],
     note: 'Agent Floor opens by itself when a session starts. Every session gets an office named after its project folder; subagents walk in, get briefed, and report back.',
   },
   codex: {
     title: 'Codex',
     steps: [
-      { label: 'Install', code: 'npm i -g agent-floor' },
-      { label: 'Print the notify line for ~/.codex/config.toml', code: 'agent-floor setup codex' },
+      { label: 'Install', code: INSTALL },
+      { label: 'Print the notify line for ~/.codex/config.toml', code: 'node bin/agent-floor.mjs setup codex' },
     ],
     note: 'Codex reports at the end of each turn, so its desk updates once per reply.',
   },
   cursor: {
     title: 'Cursor',
     steps: [
-      { label: 'Install', code: 'npm i -g agent-floor' },
-      { label: 'Add the hooks to ~/.cursor/hooks.json', code: 'agent-floor setup cursor --write' },
+      { label: 'Install', code: INSTALL },
+      { label: 'Add the hooks to ~/.cursor/hooks.json', code: 'node bin/agent-floor.mjs setup cursor --write' },
     ],
     note: 'Agent Floor only listens. It never answers a permission prompt for you.',
   },
   http: {
     title: 'Anything else',
     steps: [
-      { label: 'Start the floor', code: 'npx agent-floor' },
+      { label: 'Start the floor', code: 'node bin/agent-floor.mjs' },
       {
         label: 'Post an event from any language',
         code: `curl -X POST localhost:4317/events \\\n  -H 'content-type: application/json' \\\n  -d '{"type":"tool","agent":"bot-1","team":"Payments","tool":"Bash","activity":"Running tests"}'`,

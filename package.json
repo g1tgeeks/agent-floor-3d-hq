@@ -50,11 +50,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/develop212/agent-floor.git"
+    "url": "git+https://github.com/g1tgeeks/agent-floor-3d-hq.git"
   },
-  "homepage": "https://github.com/develop212/agent-floor#readme",
+  "homepage": "https://github.com/g1tgeeks/agent-floor-3d-hq#readme",
   "bugs": {
-    "url": "https://github.com/develop212/agent-floor/issues"
+    "url": "https://github.com/g1tgeeks/agent-floor-3d-hq/issues"
   },
   "optionalDependencies": {
     "electron": "^44.7.0"

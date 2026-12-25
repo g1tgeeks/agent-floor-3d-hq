@@ -3,8 +3,23 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 
-export const DEFAULT_VAULT = 'C:\\Claude\\Claude Vault';
+/**
+ * The vault to show: AGENT_FLOOR_VAULT, or "vault" in ~/.agent-floor/config.json.
+ * Nothing is read unless one of them names a folder.
+ */
+export function vaultPath() {
+  if (process.env.AGENT_FLOOR_VAULT) return process.env.AGENT_FLOOR_VAULT;
+  const home = process.env.AGENT_FLOOR_HOME || join(homedir(), '.agent-floor');
+  try {
+    const { vault } = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
+    return typeof vault === 'string' ? vault : '';
+  } catch {
+    return '';
+  }
+}
 
 /** Markdown files under `root`, skipping dot folders (.obsidian, .trash) and links. */
 async function walk(root, rel = '', out = []) {

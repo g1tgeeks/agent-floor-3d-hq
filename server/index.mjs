@@ -13,7 +13,7 @@ import { extname, join, normalize, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { applyEvent, createState, normalizeEvent, sweep, PROTOCOL_VERSION } from '../shared/protocol.js';
 import { createHwMonitor } from './hwstats.mjs';
-import { DEFAULT_VAULT, scanVault } from './vault.mjs';
+import { scanVault, vaultPath } from './vault.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const MAX_BODY = 256 * 1024;
@@ -38,7 +38,7 @@ export function startServer({
   host = process.env.AGENT_FLOOR_HOST || '127.0.0.1',
   staticDir = resolve(here, '../dist'),
   log = console.log,
-  vaultDir = process.env.AGENT_FLOOR_VAULT || DEFAULT_VAULT,
+  vaultDir = vaultPath(),
 } = {}) {
   const state = createState();
   const clients = new Set();
@@ -124,7 +124,8 @@ export function startServer({
   function vaultGraph() {
     if (!vault || Date.now() - vaultAt > 10_000) {
       vaultAt = Date.now();
-      vault = scanVault(vaultDir).then(
+      // With no vault set the server room is still there for the PC readings, just with no graph.
+      vault = (vaultDir ? scanVault(vaultDir) : Promise.resolve({ nodes: [], edges: [], hash: 'no-vault' })).then(
         (g) => ({ available: true, ...g }),
         () => ({ available: false, nodes: [], edges: [], hash: '' }),
       );
