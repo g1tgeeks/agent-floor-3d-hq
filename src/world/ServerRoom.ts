@@ -51,7 +51,6 @@ export class ServerRoom {
   readonly root = new Group();
   readonly focus = new Vector3(0, 1.3, 0);
   private placed = false;
-  private hiddenByFloor = false;
   private shell: Group;
   private sign = makeCanvas(1024, 192);
   private leds: InstancedMesh;
@@ -92,17 +91,7 @@ export class ServerRoom {
     this.placed = true;
     this.root.position.set(rect.x, 0, rect.z);
     this.focus.set(rect.x, 1.3, rect.z);
-    this.root.visible = !this.hiddenByFloor && Boolean(this.data?.available);
-  }
-
-  /** Out of sight while an upper floor is being looked at. */
-  setHidden(hidden: boolean) {
-    this.hiddenByFloor = hidden;
-    this.root.visible = !hidden && this.placed && Boolean(this.data?.available);
-    if (hidden) {
-      this.tip.hidden = true;
-      document.documentElement.classList.remove('at-server');
-    }
+    this.root.visible = Boolean(this.data?.available);
   }
 
   private buildShell() {
@@ -192,7 +181,7 @@ export class ServerRoom {
   }
 
   setData(data: VaultGraph) {
-    this.root.visible = data.available && this.placed && !this.hiddenByFloor;
+    this.root.visible = data.available && this.placed;
     if (!data.available || data.hash === this.data?.hash) return false;
     // Notes that were already there start where they are, so an edit does not reshuffle the graph.
     const before = new Map<string, number>();
@@ -381,7 +370,7 @@ export class ServerRoom {
   /** Name the note under the pointer (screen pixels inside the container). */
   hover(pointer: Vector2 | null, camera: Camera) {
     let best = -1;
-    if (pointer && this.available && !this.hiddenByFloor) {
+    if (pointer && this.available) {
       const w = this.container.clientWidth;
       const h = this.container.clientHeight;
       const v = new Vector3();
@@ -409,7 +398,7 @@ export class ServerRoom {
   }
 
   update(dt: number, reduced: boolean, camera: Camera) {
-    if (!this.available || this.hiddenByFloor) return;
+    if (!this.available) return;
     if (this.step < ITERATIONS) {
       // A few rounds a frame: the graph unfolds instead of freezing the window.
       const until = performance.now() + 8;
