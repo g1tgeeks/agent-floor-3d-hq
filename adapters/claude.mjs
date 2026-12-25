@@ -79,6 +79,8 @@ export function fromClaude(input, opts = {}) {
     }
 
     case 'Notification':
+      // The reminder after a finished turn is not a request for approval.
+      if (/waiting for your input/i.test(input.message || '')) return [{ type: 'status', ...base, status: 'idle', activity: 'Waiting for you' }];
       return [{ type: 'status', ...base, status: 'waiting', activity: input.message || 'Needs your input' }];
 
     case 'Stop':
