@@ -90,6 +90,9 @@ export class Building {
   private lobby: Section | null = null;
   private theme: ThemeName = 'light';
 
+  /** An upper floor has no garden or street, and an open landing instead of a lobby. */
+  constructor(private upper = false) {}
+
   // Tall exterior walls get their own material instances so they can fade.
   private wallFade = new MeshStandardMaterial({ roughness: 0.9, transparent: true });
   private frameFade = new MeshStandardMaterial({ color: '#2f343c', roughness: 0.5, transparent: true });
@@ -112,7 +115,7 @@ export class Building {
     let built = 0;
 
     if (!this.lobby) {
-      this.lobby = this.buildLobby();
+      this.lobby = this.upper ? this.buildLanding() : this.buildLobby();
       built++;
     }
 
@@ -239,10 +242,12 @@ export class Building {
     const wingStart = L.x0 + LOBBY_WIDTH;
 
     if (w > 0.01) {
-      k.add(floorGeo(w, YARD, 2.2), this.floors.grass, cx, -0.2, Z0 - 3 - YARD / 2, { cast: false });
-      k.add(floorGeo(w, YARD, 2.2), this.floors.grass, cx, -0.2, Z1 + 3 + YARD / 2, { cast: false });
-      k.add(floorGeo(w, 3, 1.1), this.floors.paving, cx, -0.17, Z0 - 1.5, { cast: false });
-      k.add(floorGeo(w, 3, 1.1), this.floors.paving, cx, -0.17, Z1 + 1.5, { cast: false });
+      if (!this.upper) {
+        k.add(floorGeo(w, YARD, 2.2), this.floors.grass, cx, -0.2, Z0 - 3 - YARD / 2, { cast: false });
+        k.add(floorGeo(w, YARD, 2.2), this.floors.grass, cx, -0.2, Z1 + 3 + YARD / 2, { cast: false });
+        k.add(floorGeo(w, 3, 1.1), this.floors.paving, cx, -0.17, Z0 - 1.5, { cast: false });
+        k.add(floorGeo(w, 3, 1.1), this.floors.paving, cx, -0.17, Z1 + 1.5, { cast: false });
+      }
       k.add(texturedBox(w, 0.35, DEPTH + 0.5, 3.3), this.floors.slab, cx, -0.175, 0);
 
       // Corridor floor and lights (east of the lobby only).
@@ -260,18 +265,21 @@ export class Building {
       this.windowRun(tk, a, b);
 
       // Garden on a fixed grid so neighbouring segments line up.
-      for (let x = Math.ceil((a - L.x0 - 1.6) / 6.6) * 6.6 + L.x0 + 1.6; x < b; x += 6.6) {
+      for (let x = Math.ceil((a - L.x0 - 1.6) / 6.6) * 6.6 + L.x0 + 1.6; !this.upper && x < b; x += 6.6) {
         tree(k, x + (rand() - 0.5), Z0 - 5 - rand(), 0.85 + rand() * 0.5);
         tree(k, x + 2.2 + (rand() - 0.5), Z1 + 6 + rand(), 0.85 + rand() * 0.5);
       }
-      for (let x = Math.ceil((a - L.x0 - 1.1) / 2.2) * 2.2 + L.x0 + 1.1; x < b; x += 2.2) {
+      for (let x = Math.ceil((a - L.x0 - 1.1) / 2.2) * 2.2 + L.x0 + 1.1; !this.upper && x < b; x += 2.2) {
         bush(k, x, Z0 - 1.4, 0.7 + rand() * 0.4);
         if (rand() > 0.4) bush(k, x + 0.6, Z1 + 1.5, 0.6 + rand() * 0.4);
       }
-      if (!isCap) lampPost(k, cx, Z1 + 3);
+      if (!isCap && !this.upper) lampPost(k, cx, Z1 + 3);
     }
 
-    if (isCap) {
+    if (isCap && this.upper) {
+      k.add(G.box(T, LOW, DEPTH + T), M.wall(), b + T / 2, LOW / 2, 0);
+      k.add(G.box(T + 0.06, 0.05, DEPTH + T), M.woodDark(), b + T / 2, LOW + 0.025, 0, { cast: false });
+    } else if (isCap) {
       // East end: low wall, paving, trees, a bench.
       k.add(G.box(T, LOW, DEPTH + T), M.wall(), b + T / 2, LOW / 2, 0);
       k.add(G.box(T + 0.06, 0.05, DEPTH + T), M.woodDark(), b + T / 2, LOW + 0.025, 0, { cast: false });
@@ -381,6 +389,23 @@ export class Building {
     for (const z of [-CORRIDOR / 2, CORRIDOR / 2]) k.add(G.rbox(0.4, WALL_H, 0.4, 0.04), M.offWhite(), x0 + LOBBY_WIDTH, WALL_H / 2, z);
 
     return this.add({ key: 'lobby', group: k.build(), tall: wk.build() });
+  }
+
+  private buildLanding(): Section {
+    const L = this.layout!;
+    const k = new Kit();
+    const x0 = L.x0;
+    const lx = x0 + LOBBY_WIDTH / 2;
+    k.add(floorGeo(LOBBY_WIDTH, DEPTH, 2.2), this.floors.planks, lx, 0.005, 0, { cast: false });
+    k.add(G.box(T, LOW, DEPTH), M.wall(), x0 - T / 2, LOW / 2, 0);
+    k.add(G.box(T + 0.06, 0.05, DEPTH), M.woodDark(), x0 - T / 2, LOW + 0.025, 0, { cast: false });
+    k.add(G.rbox(4.6, 0.02, 3.2, 0.02), M.charcoal(), lx - 0.6, 0.012, Z0 + 3.4, { cast: false });
+    sofa(k, lx - 0.6, Z0 + 1.7, 0, 2.6, '#3f7f7a');
+    coffeeTable(k, lx - 0.6, Z0 + 3.4, 0, 1.4, 0.7);
+    plantTall(k, x0 + 0.9, Z0 + 0.9, 3);
+    plantTall(k, x0 + 0.9, Z1 - 0.9, 2);
+    for (const z of [-CORRIDOR / 2, CORRIDOR / 2]) k.add(G.rbox(0.4, WALL_H, 0.4, 0.04), M.offWhite(), x0 + LOBBY_WIDTH, WALL_H / 2, z);
+    return this.add({ key: 'lobby', group: k.build() });
   }
 
   // ---------------------------------------------------------------- units

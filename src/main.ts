@@ -5,6 +5,7 @@ import { connect, isDemoRunning, startDemo } from './core/connection';
 import { store } from './core/store';
 import { Hud } from './ui/hud';
 import { mountVaultPanel } from './ui/vaultPanel';
+import { mountFloorButtons } from './ui/floorButtons';
 import { World } from './world/World';
 import type { ThemeName } from './world/palette';
 
@@ -80,6 +81,7 @@ async function boot() {
   }
   applyTheme(theme);
   mountVaultPanel(app, world);
+  mountFloorButtons(app, world);
   systemDark.addEventListener('change', (e) => {
     if (!savedTheme()) applyTheme(e.matches ? 'dark' : 'light');
   });

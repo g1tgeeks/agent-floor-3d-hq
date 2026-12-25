@@ -27,8 +27,14 @@ const KITCHEN_W = 7.5;
 const MEETING_W = 6.5;
 const LOUNGE_W = 9;
 export const SERVER_W = 12;
+/** Project offices on a floor before the next one opens: three a side. */
+export const OFFICES_PER_FLOOR = 6;
 export const LOBBY_WIDTH = LOBBY_W;
 export const BUILDING_X0 = -24;
+/** Floor-to-floor height. */
+export const LEVEL_H = WALL_H + 0.4;
+/** The lift, in the lobby, clear of the reception and the waiting area. */
+export const LIFT = { x: BUILDING_X0 + 8.7, z: 3 };
 /** Static sections of the shell are built in fixed-width segments and cached. */
 export const SEGMENT = 13.2;
 
@@ -45,6 +51,8 @@ export interface Seat {
 
 export interface RoomLayout {
   team: Team;
+  /** 0 is the ground floor. */
+  level: number;
   /** World-space centre and rotation of the office. */
   x: number;
   z: number;
@@ -77,7 +85,13 @@ export interface Amenity {
   side: 'north' | 'south';
 }
 
+export interface Level {
+  rooms: Map<string, RoomLayout>;
+  amenities: Amenity[];
+}
+
 export interface BuildingLayout {
+  levels: Level[];
   /** Outer footprint, world space, centred on the origin. */
   x0: number;
   x1: number;
@@ -98,6 +112,7 @@ export class SeatBook {
   private slots = new Map<string, Map<string, number>>();
   private leads = new Map<string, string>();
   readonly wings = new Map<string, 'north' | 'south'>();
+  readonly levels = new Map<string, number>();
 
   assign(state: WorldState) {
     const byTeam = new Map<string, Agent[]>();
@@ -111,6 +126,7 @@ export class SeatBook {
       if (!byTeam.has(teamId)) {
         this.slots.delete(teamId);
         this.wings.delete(teamId);
+        this.levels.delete(teamId);
       }
       const lead = this.leads.get(teamId);
       if (lead && !present.has(lead)) this.leads.delete(teamId);
@@ -168,9 +184,27 @@ export function computeLayout(state: WorldState, book: SeatBook): BuildingLayout
   book.assign(state);
   const teams = Object.values(state.teams).sort((a, b) => a.order - b.order);
 
-  // --- size every office and place it in a wing
-  const wing: Record<'north' | 'south', Draft[]> = { north: [], south: [] };
-  const wingLen = { north: 0, south: 0 };
+  // --- size every office, then give it a floor and a wing
+  type Wing = Record<'north' | 'south', Draft[]>;
+  const floors: { wing: Wing; len: { north: number; south: number } }[] = [];
+  const floor = (n: number) => {
+    while (floors.length <= n) floors.push({ wing: { north: [], south: [] }, len: { north: 0, south: 0 } });
+    return floors[n];
+  };
+  floor(0);
+  // Teams that already have a floor keep it; newcomers take the lowest free office.
+  const used: number[] = [];
+  for (const team of teams) {
+    const level = book.levels.get(team.id);
+    if (level !== undefined) used[level] = (used[level] ?? 0) + 1;
+  }
+  for (const team of teams) {
+    if (book.levels.has(team.id)) continue;
+    let level = 0;
+    while ((used[level] ?? 0) >= OFFICES_PER_FLOOR) level++;
+    used[level] = (used[level] ?? 0) + 1;
+    book.levels.set(team.id, level);
+  }
   for (const team of teams) {
     const slots = book.slotsFor(team.id);
     const leadId = book.lead(team.id);
@@ -179,12 +213,14 @@ export function computeLayout(state: WorldState, book: SeatBook): BuildingLayout
     const podSlots = Math.max(4, Math.ceil(maxSlot / 4) * 4);
     const { w, cols, extra } = officeWidth(podSlots, Boolean(leadId));
     const d = OFFICE_D;
+    const level = book.levels.get(team.id)!;
+    const here = floor(level);
     let side = book.wings.get(team.id);
     if (!side) {
-      side = wingLen.north <= wingLen.south ? 'north' : 'south';
+      side = here.len.north <= here.len.south ? 'north' : 'south';
       book.wings.set(team.id, side);
     }
-    wingLen[side] += w;
+    here.len[side] += w;
 
     const podWidth = cols * DESK_PITCH;
     const podLeft = -w / 2 + LEFT_ROOM + extra / 2 + (leadId ? LEAD_SPACE : 0);
@@ -242,23 +278,38 @@ export function computeLayout(state: WorldState, book: SeatBook): BuildingLayout
         });
       }
     }
-    wing[side].push({ team, w, d, side, doorX, podLeft, podRight, hasLead: Boolean(leadId), seats });
+    here.wing[side].push({ team, level, w, d, side, doorX, podLeft, podRight, hasLead: Boolean(leadId), seats });
   }
+  // A floor emptied at the top goes away.
+  while (floors.length > 1 && !floors[floors.length - 1].wing.north.length && !floors[floors.length - 1].wing.south.length) floors.pop();
 
-  // --- amenities close each wing, then pad the shorter wing so the building is a box
-  const amenities: { kind: AmenityKind; w: number; side: 'north' | 'south' }[] = [
-    { kind: 'meeting', w: MEETING_W, side: 'north' },
-    { kind: 'kitchen', w: KITCHEN_W, side: 'north' },
-    // The vault's server room sits right after the south offices.
-    { kind: 'server', w: SERVER_W, side: 'south' },
-    { kind: 'lounge', w: LOUNGE_W, side: 'south' },
-  ];
-  const lenN = wingLen.north + MEETING_W + KITCHEN_W;
-  const lenS = wingLen.south + SERVER_W + LOUNGE_W;
-  const wingLength = Math.max(lenN, lenS);
+  // --- shared rooms close each wing: the ground floor has them all, upper floors only fill gaps
+  type Shared = { kind: AmenityKind; w: number; side: 'north' | 'south' };
+  const shared: Shared[][] = floors.map((_, n) =>
+    n
+      ? []
+      : [
+          { kind: 'meeting', w: MEETING_W, side: 'north' },
+          { kind: 'kitchen', w: KITCHEN_W, side: 'north' },
+          // The vault's server room sits right after the south offices.
+          { kind: 'server', w: SERVER_W, side: 'south' },
+          { kind: 'lounge', w: LOUNGE_W, side: 'south' },
+        ],
+  );
+  const taken = (n: number, side: 'north' | 'south') =>
+    floors[n].len[side] + shared[n].filter((a) => a.side === side).reduce((sum, a) => sum + a.w, 0);
+  const wingLength = Math.max(...floors.flatMap((_, n) => [taken(n, 'north'), taken(n, 'south')]));
   const pad = (gap: number): AmenityKind => (gap > 5.5 ? 'games' : 'booths');
-  if (lenS < lenN - 0.01) amenities.splice(3, 0, { kind: pad(lenN - lenS), w: lenN - lenS, side: 'south' });
-  if (lenN < lenS - 0.01) amenities.splice(0, 0, { kind: pad(lenS - lenN), w: lenS - lenN, side: 'north' });
+  floors.forEach((_, n) => {
+    for (const side of ['north', 'south'] as const) {
+      const gap = wingLength - taken(n, side);
+      if (gap <= 0.01) continue;
+      const filler: Shared = { kind: pad(gap), w: gap, side };
+      // On the ground floor the filler goes before the lounge and the meeting room.
+      const at = n === 0 ? shared[n].findIndex((a) => a.kind === (side === 'north' ? 'meeting' : 'lounge')) : shared[n].length;
+      shared[n].splice(at, 0, filler);
+    }
+  });
 
   const length = LOBBY_W + wingLength;
   const depth = CORRIDOR + OFFICE_D * 2;
@@ -270,30 +321,38 @@ export function computeLayout(state: WorldState, book: SeatBook): BuildingLayout
   const corridorStart: [number, number] = [x0 + LOBBY_W - 0.5, 0];
 
   const rooms = new Map<string, RoomLayout>();
-  const placedAmenities: Amenity[] = [];
-  for (const side of ['north', 'south'] as const) {
-    let x = x0 + LOBBY_W;
-    for (const dft of wing[side]) {
-      const cx = x + dft.w / 2;
-      const yaw = side === 'north' ? 0 : Math.PI;
-      const pos = { x: cx, z: wingZ[side], yaw };
-      // From the street, through the lobby, down the corridor to this door.
-      const doorWorldX = cx + (side === 'north' ? dft.doorX : -dft.doorX);
-      const entryWorld: [number, number][] = [entrance, [x0 + 1.5, 0], corridorStart, [doorWorldX, 0]];
-      const entry = entryWorld.map((p) => toLocal(pos, p));
-      entry.push([dft.doorX, dft.d / 2 + 0.3]);
-      rooms.set(dft.team.id, { ...dft, x: cx, z: wingZ[side], yaw, entry });
-      x += dft.w;
+  const levels: Level[] = floors.map(({ wing }, n) => {
+    const level: Level = { rooms: new Map(), amenities: [] };
+    for (const side of ['north', 'south'] as const) {
+      let x = x0 + LOBBY_W;
+      for (const dft of wing[side]) {
+        const cx = x + dft.w / 2;
+        const yaw = side === 'north' ? 0 : Math.PI;
+        const pos = { x: cx, z: wingZ[side], yaw };
+        const doorWorldX = cx + (side === 'north' ? dft.doorX : -dft.doorX);
+        // Ground: from the street, through the lobby. Upstairs: out of the lift.
+        const from: [number, number][] = n
+          ? [[LIFT.x, LIFT.z], [LIFT.x, 0]]
+          : [entrance, [x0 + 1.5, 0], corridorStart];
+        const entry = [...from, [doorWorldX, 0] as [number, number]].map((p) => toLocal(pos, p));
+        entry.push([dft.doorX, dft.d / 2 + 0.3]);
+        const room = { ...dft, x: cx, z: wingZ[side], yaw, entry };
+        rooms.set(dft.team.id, room);
+        level.rooms.set(dft.team.id, room);
+        x += dft.w;
+      }
+      for (const a of shared[n].filter((a) => a.side === side)) {
+        level.amenities.push({ kind: a.kind, side, rect: { x: x + a.w / 2, z: wingZ[side], w: a.w, d: OFFICE_D } });
+        x += a.w;
+      }
     }
-    for (const a of amenities.filter((a) => a.side === side)) {
-      placedAmenities.push({ kind: a.kind, side, rect: { x: x + a.w / 2, z: wingZ[side], w: a.w, d: OFFICE_D } });
-      x += a.w;
-    }
-  }
+    return level;
+  });
 
   const key = [
     length.toFixed(2),
-    ...[...rooms.values()].map((r) => `${r.team.id}:${r.side}:${r.x.toFixed(2)}:${r.w.toFixed(2)}:${r.doorX.toFixed(2)}`),
+    levels.length,
+    ...[...rooms.values()].map((r) => `${r.team.id}:${r.level}:${r.side}:${r.x.toFixed(2)}:${r.w.toFixed(2)}:${r.doorX.toFixed(2)}`),
   ].join('|');
 
   return {
@@ -303,7 +362,8 @@ export function computeLayout(state: WorldState, book: SeatBook): BuildingLayout
     z1: z0 + depth,
     lobby: { x: x0 + LOBBY_W / 2, z: 0, w: LOBBY_W, d: depth },
     corridor: { x: x0 + LOBBY_W + wingLength / 2, z: 0, w: wingLength, d: CORRIDOR },
-    amenities: placedAmenities,
+    amenities: levels[0].amenities,
+    levels,
     rooms,
     entrance,
     key,

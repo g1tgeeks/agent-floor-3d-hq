@@ -33,8 +33,9 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { Agent, Effect, WorldState } from '../../shared/protocol';
 import { Character, findAgentId, PICK_LAYER } from './Character';
 import { Courier } from './Courier';
-import { computeLayout, SeatBook, type BuildingLayout, type RoomLayout } from './layout';
+import { computeLayout, SeatBook, type BuildingLayout, type RoomLayout, LEVEL_H } from './layout';
 import { Building } from './Building';
+import { Lift } from './Lift';
 import { ServerRoom } from './ServerRoom';
 import { setNightGlow } from './props';
 import { applyThemeToMaterials } from './materials';
@@ -88,7 +89,12 @@ export class World {
   private rooms = new Map<string, TeamRoom>();
   private agents = new Map<string, Seated>();
   private plan: BuildingLayout | null = null;
-  private building = new Building();
+  private buildings = [new Building()];
+  private lift = new Lift();
+  /** The floor being looked at; floors above it are hidden. */
+  private view = 0;
+  private shownLevels = '';
+  onLevels?: (count: number, view: number) => void;
   readonly server: ServerRoom;
   private pointerPx: Vector2 | null = null;
 
@@ -164,7 +170,7 @@ export class World {
     this.ground.rotation.x = -Math.PI / 2;
     this.ground.position.y = -0.3;
     this.ground.receiveShadow = true;
-    this.scene.add(this.ground, this.courier.root, this.building.root);
+    this.scene.add(this.ground, this.courier.root, this.buildings[0].root, this.lift.root);
 
     this.camera.position.set(18, 20, 24);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -228,7 +234,7 @@ export class World {
     applyThemeToMaterials(theme);
     setDeskLamps(p.lampIntensity);
     setNightGlow(theme === 'dark');
-    this.building.setTheme(theme);
+    for (const b of this.buildings) b.setTheme(theme);
     this.server.setTheme(theme);
     for (const r of this.rooms.values()) r.setTheme(theme);
     this.refreshRooms();
@@ -279,7 +285,7 @@ export class World {
     const instant = this.instantNext;
     this.instantNext = false;
     this.plan = computeLayout(state, this.book);
-    this.building.update(this.plan);
+    this.syncLevels(this.plan);
     const serverRoom = this.plan.amenities.find((a) => a.kind === 'server');
     if (serverRoom) this.server.setRect(serverRoom.rect);
 
@@ -292,6 +298,7 @@ export class World {
         this.scene.add(r.root);
       }
       r.layout(room);
+      r.root.position.y = room.level * LEVEL_H;
     }
 
     // Agents
@@ -311,7 +318,10 @@ export class World {
         roomObj.floor.add(desk.root, character.root);
         desk.setSeat(seat, true);
         if (instant || this.reduced) character.setSeat(seat, true);
-        else character.arrive(room.entry, seat);
+        else {
+          character.arrive(room.entry, seat);
+          if (room.level) this.lift.call(room.level);
+        }
         s = { character, desk, team: agent.team, leaving: false };
         this.agents.set(agent.id, s);
       } else {
@@ -325,6 +335,7 @@ export class World {
     // Departures: anyone no longer in state walks out.
     for (const id of this.agents.keys()) if (!state.agents[id]) this.depart(id);
 
+    this.applyView();
     this.refreshRooms();
     this.shadowDirty = true;
 
@@ -337,6 +348,61 @@ export class World {
       const key = `${b.w.toFixed(1)}x${b.d.toFixed(1)}`;
       if (key !== this.framedKey) this.frameAll();
     }
+  }
+
+  // ---------------------------------------------------------------- floors
+
+  get levelCount() {
+    return this.plan?.levels.length ?? 1;
+  }
+
+  private syncLevels(plan: BuildingLayout) {
+    while (this.buildings.length < plan.levels.length) {
+      const b = new Building(true);
+      b.setTheme(this.theme);
+      b.root.position.y = this.buildings.length * LEVEL_H;
+      this.buildings.push(b);
+      this.scene.add(b.root);
+    }
+    while (this.buildings.length > plan.levels.length) {
+      const b = this.buildings.pop()!;
+      b.dispose();
+      b.root.removeFromParent();
+    }
+    plan.levels.forEach((level, i) => this.buildings[i].update({ ...plan, rooms: level.rooms, amenities: level.amenities }));
+    if (this.view >= plan.levels.length) {
+      this.view = plan.levels.length - 1;
+      this.autoFrame = true;
+      this.framedKey = '';
+    }
+  }
+
+  private levelOf(team: string) {
+    return this.layout.get(team)?.level ?? Math.round((this.rooms.get(team)?.root.position.y ?? 0) / LEVEL_H);
+  }
+
+  private applyView() {
+    this.buildings.forEach((b, i) => (b.root.visible = i <= this.view));
+    for (const [id, r] of this.rooms) r.root.visible = this.levelOf(id) <= this.view;
+    this.server.setHidden(this.view > 0);
+    this.lift.show(this.levelCount, this.view);
+    const state = `${this.levelCount}:${this.view}`;
+    if (state !== this.shownLevels) {
+      this.shownLevels = state;
+      this.onLevels?.(this.levelCount, this.view);
+    }
+  }
+
+  /** Look at another floor. `frame` also moves the camera there. */
+  setLevel(level: number, frame = true) {
+    const next = Math.max(0, Math.min(this.levelCount - 1, level));
+    if (next === this.view && !frame) return;
+    this.view = next;
+    this.following = null;
+    this.applyView();
+    this.shadowDirty = true;
+    this.placeNightLights();
+    if (frame) this.frameAll();
   }
 
   /** Redraw door signs and whiteboards (cheap: each room skips when nothing changed). */
@@ -361,6 +427,7 @@ export class World {
     // Walk back out the way they came: through the office door, down the corridor, out the front.
     const exit: [number, number][] = room ? [...room.entry].reverse() : [[0, 6]];
     if (this.reduced) return this.dropAgent(id);
+    if (room?.level) this.lift.call(room.level);
     s.character.leave(exit, () => this.dropAgent(id));
   }
 
@@ -381,6 +448,7 @@ export class World {
 
   reset() {
     for (const id of [...this.agents.keys()]) this.dropAgent(id);
+    this.view = 0;
     for (const r of this.rooms.values()) r.dispose();
     this.rooms.clear();
     this.courier.clear();
@@ -402,6 +470,8 @@ export class World {
     this.cb.onMessage(effect.from, effect.to, effect.text);
     const team = this.state?.teams[from.team];
     const color = team ? teamAccent(team.hue).getStyle() : '#ff5f2e';
+    // No paper planes through the ceiling.
+    if (this.levelOf(from.team) !== this.view || this.levelOf(to.team) !== this.view) return;
     this.courier.send(a.add(new Vector3(0, 0.35, 0)), b.add(new Vector3(0, 0.35, 0)), color, this.reduced, () => {
       to.character.lookAtWorld(from.character.headWorld(), 1.8);
       this.courier.ripple(to.character.root.getWorldPosition(new Vector3()), color);
@@ -424,6 +494,7 @@ export class World {
     if (!s) return;
     // Someone chose what to look at: stop re-framing on their behalf.
     this.autoFrame = false;
+    this.setLevel(this.levelOf(s.team), false);
     const p = s.character.root.getWorldPosition(new Vector3());
     const target = p.clone().add(new Vector3(0, 0.9, 0));
     const dir = this.camera.position.clone().sub(this.controls.target).normalize();
@@ -439,7 +510,8 @@ export class World {
     this.autoFrame = false;
     const { w, d } = r.size;
     const c = r.center;
-    const target = new Vector3(c.x, 0.6, c.z);
+    this.setLevel(this.levelOf(id), false);
+    const target = new Vector3(c.x, this.view * LEVEL_H + 0.6, c.z);
     const dir = new Vector3(0.55, 0.85, 1).normalize();
     const dist = this.fitDistance([{ x: c.x, z: c.z, w, d }], target, dir, 0.92);
     this.flyTo(target, target.clone().add(dir.multiplyScalar(dist)), null);
@@ -455,7 +527,7 @@ export class World {
     const corners: Vector3[] = [];
     for (const r of rects)
       for (const x of [r.x - r.w / 2, r.x + r.w / 2])
-        for (const z of [r.z - r.d / 2, r.z + r.d / 2]) for (const y of [0, 2.2]) corners.push(new Vector3(x, y, z));
+        for (const z of [r.z - r.d / 2, r.z + r.d / 2]) for (const y of [0, 2.2]) corners.push(new Vector3(x, this.view * LEVEL_H + y, z));
     const v = new Vector3();
     const extent = (dist: number) => {
       probe.position.copy(target).addScaledVector(dir, dist);
@@ -503,6 +575,7 @@ export class World {
 
   /** Fly over to the server room and its vault graph. */
   focusServer() {
+    this.setLevel(0, false);
     this.autoFrame = false;
     this.hasFramed = true;
     this.following = null;
@@ -517,7 +590,7 @@ export class World {
     const b = this.footprint();
     this.framedKey = `${b.w.toFixed(1)}x${b.d.toFixed(1)}`;
     this.autoFrame = true;
-    const target = new Vector3(b.cx, 0.4, b.cz);
+    const target = new Vector3(b.cx, this.view * LEVEL_H + 0.4, b.cz);
     // Portrait: look more head-on so the stacked rooms run up the screen.
     const dir = (this.portrait ? new Vector3(0.15, 1.5, 1) : new Vector3(0.55, 0.95, 1)).normalize();
     const dist = this.fitDistance([{ x: b.cx, z: b.cz, w: b.w, d: b.d }], target, dir, 0.97);
@@ -621,7 +694,7 @@ export class World {
     this.raycaster.setFromCamera(p, this.camera);
     // Only hit boxes live on the pick layer: one box per agent, one slab per office.
     this.raycaster.layers.set(PICK_LAYER);
-    const roots = [...this.rooms.values()].map((r) => r.root);
+    const roots = [...this.rooms].filter(([id]) => this.levelOf(id) === this.view).map(([, r]) => r.root);
     const hits = this.raycaster.intersectObjects(roots, true);
     for (const h of hits) {
       const agent = findAgentId(h.object);
@@ -659,7 +732,7 @@ export class World {
         x: (v.x * 0.5 + 0.5) * w,
         y: (-v.y * 0.5 + 0.5) * h,
         depth,
-        visible: v.z < 1 && s.character.root.visible && !s.leaving,
+        visible: v.z < 1 && s.character.root.visible && !s.leaving && this.levelOf(s.team) === this.view,
       });
     }
     return out;
@@ -692,12 +765,13 @@ export class World {
       const agent = this.state?.agents[id];
       if (agent) {
         // Monitors are canvas textures: only redraw the ones you can actually read.
-        const near = this.screenBudget > 0 && this.isNear(s.character.root);
+        const near = this.screenBudget > 0 && this.levelOf(s.team) === this.view && this.isNear(s.character.root);
         if (near) this.screenBudget--;
         s.desk.update(dt, this.elapsed, agent, dark, s.character.isSeated(), s.character.root.rotation.y, near);
       }
     }
-    this.building.tick(dt, this.camera);
+    for (const b of this.buildings) b.tick(dt, this.camera);
+    this.lift.update(dt);
     this.courier.update(dt);
     this.server.update(dt, this.reduced, this.camera);
     this.updateCamera(dt);
@@ -724,7 +798,10 @@ export class World {
   private placeNightLights() {
     const night = this.theme === 'dark';
     const spots = night
-      ? [...[...this.rooms.values()].map((r) => r.center.clone().setY(2.9)), ...this.building.lightSpots()]
+      ? [
+          ...[...this.rooms].filter(([id]) => this.levelOf(id) === this.view).map(([, r]) => r.center.clone().setY(this.view * LEVEL_H + 2.9)),
+          ...(this.buildings[this.view]?.lightSpots().map((v) => v.setY(this.view * LEVEL_H + 2.9)) ?? []),
+        ]
       : [];
     const t = this.controls.target;
     spots.sort((a, b) => a.distanceToSquared(t) - b.distanceToSquared(t));
