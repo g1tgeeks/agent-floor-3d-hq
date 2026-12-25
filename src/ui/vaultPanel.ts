@@ -1,4 +1,5 @@
 // The server room's controls, and the poll that keeps its graph current.
+import { hwLines } from '../world/ServerRoom';
 import type { World } from '../world/World';
 
 const HIDE_KEY = 'agent-floor:hide-note-names';
@@ -19,7 +20,9 @@ export function mountVaultPanel(container: HTMLElement, world: World) {
   const hide = button('Hide names');
   const row = document.createElement('div');
   row.append(go, hide);
-  panel.append(legend, row);
+  const readout = document.createElement('p');
+  readout.hidden = true;
+  panel.append(legend, readout, row);
   container.append(panel);
 
   let hidden = false;
@@ -77,6 +80,21 @@ export function mountVaultPanel(container: HTMLElement, world: World) {
       /* not running, or the hosted demo: no server room */
     }
   }
+  async function pollHardware() {
+    if (document.hidden) return;
+    try {
+      const res = await fetch('/hw', { cache: 'no-store' });
+      if (!res.ok) return;
+      const stats = await res.json();
+      world.server.setStats(stats);
+      readout.hidden = !stats.available;
+      if (stats.available) readout.textContent = hwLines(stats).join('\n');
+    } catch {
+      /* the floor is not running */
+    }
+  }
   poll();
   setInterval(poll, POLL_MS);
+  pollHardware();
+  setInterval(pollHardware, 3000);
 }

@@ -31,6 +31,22 @@ export interface VaultGraph {
   edges: [number, number][];
 }
 
+/** What GET /hw returns. Anything that cannot be read is null. */
+export interface HwStats {
+  available: boolean;
+  cpu?: number | null;
+  cpuTemp?: number | null;
+  gpu?: number | null;
+  gpuTemp?: number | null;
+}
+
+/** One line per chip, as shown on the screen and in the panel. */
+export function hwLines(s: HwStats) {
+  const use = (v?: number | null) => (v == null ? 'not available' : `${v}%`);
+  const heat = (v?: number | null) => (v == null ? 'temp not available' : `${v} \u00b0C`);
+  return [`CPU  ${use(s.cpu)}  \u00b7  ${heat(s.cpuTemp)}`, `GPU  ${use(s.gpu)}  \u00b7  ${heat(s.gpuTemp)}`];
+}
+
 export interface FolderColor {
   name: string;
   color: string;
@@ -53,6 +69,8 @@ export class ServerRoom {
   private placed = false;
   private shell: Group;
   private sign = makeCanvas(1024, 192);
+  private screen = makeCanvas(768, 224);
+  private screenSprite: Sprite;
   private leds: InstancedMesh;
   private ledClock = 0;
   private graph = new Group();
@@ -78,6 +96,12 @@ export class ServerRoom {
     // Over the door, readable from inside the room.
     signMesh.position.set(0, 2.72, -DEPTH / 2 + 0.14);
     this.graph.position.y = HEIGHT;
+    // A readout floating above the graph, always turned to the camera.
+    this.screenSprite = new Sprite(new SpriteMaterial({ map: this.screen.texture, transparent: true, depthWrite: false }));
+    this.screenSprite.scale.set(4.8, 1.4, 1);
+    this.screenSprite.position.y = 4.3;
+    this.screenSprite.visible = false;
+    this.root.add(this.screenSprite);
     this.root.add(this.shell, this.leds, signMesh, this.graph);
     this.tip.className = 'note-tip glass';
     this.tip.hidden = true;
@@ -92,6 +116,22 @@ export class ServerRoom {
     this.root.position.set(rect.x, 0, rect.z);
     this.focus.set(rect.x, 1.3, rect.z);
     this.root.visible = Boolean(this.data?.available);
+  }
+
+  setStats(s: HwStats) {
+    this.screenSprite.visible = s.available;
+    if (!s.available) return;
+    const { ctx, texture, canvas } = this.screen;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = 'rgba(12,16,24,0.88)';
+    roundRect(ctx, 4, 4, canvas.width - 8, canvas.height - 8, 28);
+    ctx.fill();
+    ctx.fillStyle = '#7dd3fc';
+    ctx.font = `600 50px ${UI_FONT}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    hwLines(s).forEach((line, i) => ctx.fillText(line, 40, 70 + i * 84, canvas.width - 80));
+    texture.needsUpdate = true;
   }
 
   private buildShell() {

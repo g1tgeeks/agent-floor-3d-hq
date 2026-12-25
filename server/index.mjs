@@ -5,12 +5,14 @@
 //   GET  /state         current world as JSON
 //   POST /reset         clear the floor
 //   GET  /vault         note names, folders and links of the Obsidian vault (read-only, loopback only)
+//   GET  /hw            CPU and graphics card readings for the server room (read-only, loopback only)
 //   GET  /*             the built web app (dist/)
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { applyEvent, createState, normalizeEvent, sweep, PROTOCOL_VERSION } from '../shared/protocol.js';
+import { createHwMonitor } from './hwstats.mjs';
 import { DEFAULT_VAULT, scanVault } from './vault.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -110,6 +112,8 @@ export function startServer({
 
   const loopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
 
+  const hw = createHwMonitor();
+
   // One scan is shared by every request for a few seconds.
   let vault = null;
   let vaultAt = 0;
@@ -164,6 +168,10 @@ export function startServer({
       if (pathname === '/vault' && req.method === 'GET') {
         if (!loopback) return json(res, 404, { error: 'Not found' });
         return json(res, 200, await vaultGraph());
+      }
+      if (pathname === '/hw' && req.method === 'GET') {
+        if (!loopback) return json(res, 404, { error: 'Not found' });
+        return json(res, 200, hw.read());
       }
       if (pathname === '/reset' && req.method === 'POST') {
         ingest({ type: 'reset' });

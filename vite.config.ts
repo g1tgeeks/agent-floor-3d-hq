@@ -11,6 +11,7 @@ export default defineConfig({
       '/reset': floor,
       '/health': floor,
       '/vault': floor,
+      '/hw': floor,
       '/stream': { target: floor, changeOrigin: true },
     },
   },
