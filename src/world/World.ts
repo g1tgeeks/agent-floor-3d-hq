@@ -35,6 +35,7 @@ import { Character, findAgentId, PICK_LAYER } from './Character';
 import { Courier } from './Courier';
 import { BREAK_DELAY, breakRoute, wantsBreak, wayBack, wayOut, type Step } from './breaks';
 import { Pantry } from './pantry';
+import { loadEnvironment } from './realism';
 import { computeLayout, SeatBook, type BuildingLayout, type RoomLayout } from './layout';
 import { Building } from './Building';
 import { ServerRoom } from './ServerRoom';
@@ -152,6 +153,12 @@ export class World {
     container.appendChild(this.renderer.domElement);
     this.server = new ServerRoom(container);
     this.scene.add(this.server.root);
+    loadEnvironment(this.renderer)
+      .then((env) => {
+        this.scene.environment = env;
+        this.setTheme(this.theme);
+      })
+      .catch((e) => console.warn('[floor] environment light failed', e));
     this.pantry = new Pantry(this.renderer, () => this.setRealisticPantry(this.realPantry));
     this.scene.add(this.pantry.root);
 
@@ -233,7 +240,9 @@ export class World {
     this.groundMat.color.set(p.floor);
     this.hemi.color.set(p.hemiSky);
     this.hemi.groundColor.set(p.hemiGround);
-    this.hemi.intensity = p.hemiIntensity;
+    // The studio photo now does part of the fill, so the flat sky light steps back.
+    this.hemi.intensity = p.hemiIntensity * (this.scene.environment ? 0.55 : 1);
+    this.scene.environmentIntensity = theme === 'dark' ? 0.12 : 0.4;
     this.sun.color.set(p.sunColor);
     this.sun.intensity = p.sunIntensity;
     this.bloom.strength = p.bloom;

@@ -1,3 +1,4 @@
+import { themedMat } from './materials';
 import { Group, MeshStandardMaterial, PlaneGeometry, Vector3, type Camera } from 'three';
 import { disposeKit, Kit } from './kit';
 import { G } from './materials';
@@ -44,6 +45,8 @@ import {
 import { clay } from './materials';
 import { grass, logoMaterial, paving, planks, terrazzo } from './textures';
 import { LOBBY_WIDTH, OFFICE_D, SEGMENT, WALL_H, type AmenityKind, type BuildingLayout } from './layout';
+
+import { dress } from './realism';
 
 const T = 0.16; // wall thickness
 const LOW = 0.55; // cut-away walls on the camera side
@@ -109,6 +112,17 @@ export class Building {
   };
 
   private toyKitchen = true;
+  /** Scanned floors replaced the drawn ones, so theme tints stay near white. */
+  private scanned = [
+    dress(this.floors.planks, 'wood_floor'),
+    dress(this.floors.terrazzo, 'concrete_floor_02', { color: false, bump: 0.5 }),
+    dress(this.floors.grass, 'leafy_grass'),
+    dress(this.floors.paving, 'concrete_floor_02'),
+    dress(this.floors.slab, 'concrete_floor_02', { color: false }),
+    dress(this.floors.carpetGrey, 'dirty_carpet', { color: false }),
+    dress(this.floors.rubber, 'metal_plate', { color: false, metalness: 0.2 }),
+    dress(themedMat('wall') as MeshStandardMaterial, 'white_plaster_02', { color: false, bump: 0.6 }),
+  ].every(Boolean);
 
   setToyKitchen(on: boolean) {
     this.toyKitchen = on;
@@ -199,6 +213,12 @@ export class Building {
     this.floors.slab.color.set(night ? '#2a2f37' : '#c9ced6');
     this.floors.carpetGrey.color.set(night ? '#2c313a' : '#b9c0ca');
     this.floors.rubber.color.set(night ? '#2b3540' : '#7d9bb5');
+    if (this.scanned) {
+      this.floors.planks.color.set(night ? '#7d6e62' : '#ffffff');
+      this.floors.terrazzo.color.set(night ? '#5a5c60' : '#f1efec');
+      this.floors.grass.color.set(night ? '#55705a' : '#d8ffc8');
+      this.floors.paving.color.set(night ? '#4a4f58' : '#c9ccd1');
+    }
   }
 
   /** Fade the tall exterior walls when the camera swings behind them. */

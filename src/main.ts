@@ -6,6 +6,7 @@ import { store } from './core/store';
 import { Hud } from './ui/hud';
 import { mountVaultPanel } from './ui/vaultPanel';
 import { World } from './world/World';
+import { loadRealism } from './world/realism';
 import type { ThemeName } from './world/palette';
 
 const app = document.getElementById('app')!;
@@ -37,6 +38,8 @@ async function boot() {
     Promise.all([document.fonts.load('600 24px "Geist Variable"'), document.fonts.load('500 20px "Geist Mono Variable"')]),
     new Promise((r) => setTimeout(r, 1500)),
   ]);
+  // Scanned surfaces and furniture; a slow or failed load falls back to the plain look.
+  await Promise.race([loadRealism(), new Promise((r) => setTimeout(r, 8000))]);
 
   const world = new World(stage, {
     onPick(agentId, teamId) {

@@ -62,32 +62,73 @@ export const planks = () =>
     }, [1, 1]),
   );
 
-/** Carpet tiles. White base, tinted by the team colour through material.color. */
+/** Carpet tiles. White base, tinted by the team colour through material.color.
+ *  4 x 4 tiles over 2 m; the features are coarse enough to survive the high camera. */
 export const carpetTiles = () =>
   once('carpet', () =>
-    canvas(256, 256, (ctx) => {
-      for (let ty = 0; ty < 2; ty++)
-        for (let tx = 0; tx < 2; tx++) {
-          const base = 238 + Math.floor(rnd() * 12);
-          ctx.fillStyle = `rgb(${base},${base},${base})`;
-          ctx.fillRect(tx * 128, ty * 128, 128, 128);
-          // Tiles alternate fibre direction.
-          ctx.strokeStyle = 'rgba(0,0,0,0.05)';
-          for (let i = 0; i < 128; i += 4) {
-            ctx.beginPath();
-            if ((tx + ty) % 2) {
-              ctx.moveTo(tx * 128 + i, ty * 128);
-              ctx.lineTo(tx * 128 + i, ty * 128 + 128);
-            } else {
-              ctx.moveTo(tx * 128, ty * 128 + i);
-              ctx.lineTo(tx * 128 + 128, ty * 128 + i);
-            }
-            ctx.stroke();
+    canvas(512, 512, (ctx) => {
+      const T = 128;
+      const grey = (v: number, a: number) => `rgba(${v},${v},${v},${a})`;
+      for (let ty = 0; ty < 4; ty++)
+        for (let tx = 0; tx < 4; tx++) {
+          const turned = (tx + ty) % 2 === 1;
+          ctx.save();
+          ctx.translate(tx * T, ty * T);
+          ctx.beginPath();
+          ctx.rect(0, 0, T, T);
+          ctx.clip();
+          // Quarter-turned tiles catch the light differently.
+          const base = (turned ? 219 : 238) + Math.floor(rnd() * 9);
+          ctx.fillStyle = grey(base, 1);
+          ctx.fillRect(0, 0, T, T);
+          if (turned) {
+            ctx.translate(T, 0);
+            ctx.rotate(Math.PI / 2);
           }
-          ctx.strokeStyle = 'rgba(0,0,0,0.08)';
-          ctx.strokeRect(tx * 128 + 0.5, ty * 128 + 0.5, 127, 127);
+          // Ribbed loop pile, then heathered tufts.
+          for (let y = 0; y < T; y += 8) {
+            ctx.fillStyle = grey(0, 0.07);
+            ctx.fillRect(0, y, T, 3);
+          }
+          for (let i = 0; i < 520; i++) {
+            const dark = rnd() < 0.55;
+            ctx.fillStyle = dark ? grey(40, 0.1 + rnd() * 0.16) : grey(255, 0.25 + rnd() * 0.4);
+            ctx.fillRect(rnd() * T, rnd() * T, 4 + rnd() * 7, 3 + rnd() * 2);
+          }
+          ctx.restore();
+          // Seam: shadowed gap with a lit edge.
+          ctx.fillStyle = grey(0, 0.16);
+          ctx.fillRect(tx * T, ty * T, T, 2);
+          ctx.fillRect(tx * T, ty * T, 2, T);
+          ctx.fillStyle = grey(255, 0.35);
+          ctx.fillRect(tx * T, ty * T + 2, T, 1);
+          ctx.fillRect(tx * T + 2, ty * T, 1, T);
         }
-    }, [1, 1]),
+    }, [0.5, 0.5]),
+  );
+
+/** Basket-woven rug yarn, tinted like the carpet. */
+export const rugWeave = () =>
+  once('rug', () =>
+    canvas(256, 256, (ctx) => {
+      const B = 32;
+      ctx.fillStyle = '#c8c8c8';
+      ctx.fillRect(0, 0, 256, 256);
+      for (let by = 0; by < 8; by++)
+        for (let bx = 0; bx < 8; bx++) {
+          const across = (bx + by) % 2 === 0;
+          for (let i = 2; i < B - 4; i += 10) {
+            const v = (across ? 242 : 222) + Math.floor(rnd() * 13);
+            ctx.fillStyle = `rgb(${v},${v},${v})`;
+            if (across) ctx.fillRect(bx * B + 1, by * B + i, B - 2, 8);
+            else ctx.fillRect(bx * B + i, by * B + 1, 8, B - 2);
+          }
+        }
+      for (let i = 0; i < 700; i++) {
+        ctx.fillStyle = rnd() < 0.5 ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.35)';
+        ctx.fillRect(rnd() * 253, rnd() * 253, 3, 3);
+      }
+    }, [2, 2]),
   );
 
 /** Polished terrazzo for the lobby and kitchen. */

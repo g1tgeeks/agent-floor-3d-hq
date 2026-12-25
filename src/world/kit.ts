@@ -75,6 +75,12 @@ export class Kit {
     return this;
   }
 
+  /** Add a piece that already has its own local transform (scanned models). */
+  addMatrix(geometry: BufferGeometry, material: Material, local: Matrix4, cast = true) {
+    this.pieces.push({ geometry, material, matrix: this.top.clone().multiply(local), cast });
+    return this;
+  }
+
   /** Merge everything into a Group of meshes. */
   build(): Group {
     const group = new Group();

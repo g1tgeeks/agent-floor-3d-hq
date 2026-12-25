@@ -11,6 +11,7 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
+  MeshStandardMaterial,
   SphereGeometry,
   Sprite,
   SpriteMaterial,
@@ -22,6 +23,7 @@ import { disposeKit, Kit } from './kit';
 import { OFFICE_D, SERVER_W, type Rect } from './layout';
 import { clay, G } from './materials';
 import type { ThemeName } from './palette';
+import { dress, type SurfaceId } from './realism';
 import { fit, makeCanvas, roundRect, UI_FONT } from './text';
 
 export interface VaultGraph {
@@ -137,19 +139,19 @@ export class ServerRoom {
 
   private buildShell() {
     const k = new Kit();
-    const rack = clay('#20252e');
-    const face = clay('#2b313c');
-    const trim = clay('#8c96a6');
     // Walls, glass and door belong to the building; this is only the equipment.
+    raisedFloor(k);
     for (const spot of this.rackSpots()) {
       k.push(spot.x, 0, spot.z, spot.ry);
-      k.add(G.rbox(0.9, 2.3, 0.8, 0.05), rack, 0, 1.15, 0);
-      for (let i = 0; i < 6; i++) k.add(G.box(0.76, 0.26, 0.02), face, 0, 0.35 + i * 0.34, 0.41, { cast: false });
-      k.add(G.box(0.92, 0.04, 0.82), trim, 0, 2.31, 0, { cast: false });
+      rack(k);
       k.pop();
     }
+    cableTray(k, -WIDTH / 2 + 0.55, this.rackSpots());
+    cableTray(k, WIDTH / 2 - 0.55, this.rackSpots());
     // The projector the graph rises from.
-    k.add(G.cyl(1.1, 1.3, 0.35, 24), rack, 0, 0.18, 0);
+    const metal = equipment();
+    k.add(G.cyl(1.1, 1.3, 0.35, 24), metal.body, 0, 0.18, 0);
+    k.add(G.cyl(1.14, 1.14, 0.03, 24), metal.chrome, 0, 0.355, 0, { cast: false });
     k.add(G.cyl(0.85, 0.85, 0.06, 24), clay('#7dd3fc', { emissive: '#38bdf8', emissiveIntensity: 0.9 }), 0, 0.38, 0, { cast: false });
     return k.build();
   }
@@ -464,6 +466,103 @@ export class ServerRoom {
     this.clearGraph();
     disposeKit(this.shell);
     this.tip.remove();
+  }
+}
+
+/** Scanned-surface materials for the equipment, made once and shared. */
+let finishes: Record<'body' | 'face' | 'chrome' | 'tile', MeshStandardMaterial> | null = null;
+
+function equipment() {
+  const make = (color: string, id: SurfaceId, metalness: number, roughness: number, bump: number) => {
+    const m = new MeshStandardMaterial({ color, metalness, roughness });
+    // Without the scan the plain metalness and roughness above still apply.
+    dress(m, id, { color: false, metalness, bump });
+    return m;
+  };
+  finishes ??= {
+    body: make('#252a33', 'metal_plate', 0.7, 0.45, 0.25),
+    face: make('#3a424f', 'metal_plate', 0.6, 0.4, 0.15),
+    chrome: make('#aab4c3', 'metal_plate', 0.9, 0.3, 0.2),
+    tile: make('#59616d', 'concrete_floor_02', 0.15, 0.6, 0.35),
+  };
+  return finishes;
+}
+
+/** A raised access floor: separate tiles on a dark void, some of them vented. */
+function raisedFloor(k: Kit) {
+  const { tile } = equipment();
+  const gap = clay('#14171d');
+  const slot = clay('#10131a');
+  const cols = 19;
+  const rows = 13;
+  const w = (WIDTH - 0.3) / cols;
+  const d = (DEPTH - 0.3) / rows;
+  k.add(G.box(w * cols, 0.004, d * rows), gap, 0, 0.008, 0, { cast: false });
+  for (let i = 0; i < cols; i++) {
+    for (let j = 0; j < rows; j++) {
+      const x = (i - (cols - 1) / 2) * w;
+      const z = (j - (rows - 1) / 2) * d;
+      k.add(G.box(w - 0.015, 0.016, d - 0.015), tile, x, 0.014, z, { cast: false });
+      // Vented tiles in the cold aisle, just in front of the racks.
+      if (Math.abs(Math.abs(x) - (WIDTH / 2 - 1.35)) < w / 2) {
+        for (let s = -3; s <= 3; s++) k.add(G.box(w * 0.7, 0.002, 0.022), slot, x, 0.023, z + s * d * 0.11, { cast: false });
+      }
+    }
+  }
+}
+
+/** One cabinet, front towards +z. The blinking lights are added by buildLeds. */
+function rack(k: Kit) {
+  const { body, face, chrome } = equipment();
+  const dark = clay('#0d1016');
+  const flat = { cast: false };
+  k.add(G.rbox(0.9, 2.3, 0.8, 0.03), body, 0, 1.15, 0);
+  k.add(G.box(0.92, 0.04, 0.82), face, 0, 2.31, 0, flat);
+  for (let i = -3; i <= 3; i++) k.add(G.box(0.04, 0.004, 0.5), dark, i * 0.1, 2.332, 0, flat);
+  // Mounting rails with their square holes.
+  for (const x of [-0.415, 0.415]) {
+    k.add(G.box(0.035, 2.18, 0.025), chrome, x, 1.16, 0.41, flat);
+    for (let y = 0.18; y < 2.2; y += 0.085) k.add(G.box(0.014, 0.014, 0.004), dark, x, y, 0.424, flat);
+  }
+  for (let row = 0; row < 6; row++) {
+    const y = 0.35 + row * 0.34;
+    k.add(G.box(0.76, 0.26, 0.02), face, 0, y, 0.41, flat);
+    // Pull handles.
+    for (const x of [-0.35, 0.35]) k.add(G.box(0.018, 0.18, 0.025), chrome, x, y, 0.432, flat);
+    // Drive bays.
+    for (let bay = 0; bay < 4; bay++) {
+      const x = -0.005 + bay * 0.085;
+      k.add(G.box(0.072, 0.2, 0.004), dark, x, y, 0.422, flat);
+      k.add(G.box(0.058, 0.016, 0.008), chrome, x, y - 0.075, 0.426, flat);
+    }
+    // Vent slots under the lights.
+    for (let v = 0; v < 3; v++) k.add(G.box(0.24, 0.012, 0.004), dark, -0.19, y - 0.05 - v * 0.028, 0.422, flat);
+    // The gap above each unit holds a row of network ports.
+    if (row === 2 || row === 4) {
+      for (let port = 0; port < 12; port++) k.add(G.box(0.035, 0.03, 0.006), dark, -0.3 + port * 0.055, y + 0.17, 0.403, flat);
+    }
+  }
+  k.add(G.box(0.86, 0.06, 0.012), dark, 0, 0.09, 0.402, flat);
+}
+
+/** A ladder tray over one row of racks, with cable runs and a drop into each cabinet. */
+function cableTray(k: Kit, x: number, spots: { x: number; z: number }[]) {
+  const { chrome } = equipment();
+  const flat = { cast: false };
+  const along = { rx: Math.PI / 2, cast: false };
+  const from = -DEPTH / 2 + 0.4;
+  const to = DEPTH / 2 - 0.6;
+  const length = to - from;
+  const mid = (from + to) / 2;
+  const y = 2.52;
+  for (const side of [-0.2, 0.2]) k.add(G.box(0.025, 0.07, length), chrome, x + side, y, mid, flat);
+  for (let z = from + 0.1; z < to; z += 0.3) k.add(G.box(0.4, 0.015, 0.03), chrome, x, y - 0.025, z, flat);
+  const colors = ['#1d4ed8', '#111827', '#d9a514', '#111827', '#0f766e'];
+  colors.forEach((c, i) => k.add(G.cyl(0.022, 0.022, length, 6), clay(c), x - 0.13 + i * 0.065, y + 0.005, mid, along));
+  for (const spot of spots) {
+    if (spot.x !== x) continue;
+    for (const side of [-0.2, 0.2]) k.add(G.box(0.02, y - 2.32, 0.02), chrome, x + side, (y + 2.32) / 2, spot.z + 0.35, flat);
+    [-0.065, 0, 0.065].forEach((dx, i) => k.add(G.cyl(0.018, 0.018, y - 2.32, 6), clay(colors[i]), x + dx, (y + 2.32) / 2, spot.z, flat));
   }
 }
 

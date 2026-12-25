@@ -2,7 +2,7 @@ import { AdditiveBlending, Group, Mesh, MeshBasicMaterial, PlaneGeometry } from 
 import type { Agent } from '../../shared/protocol';
 import { clay, G } from './materials';
 import { Kit } from './kit';
-import { NOTE_COLORS, plantSmall, rand, reseed } from './props';
+import { NOTE_COLORS, plantSmall, rand, reseed, M, fabric } from './props';
 import { posterMaterial } from './textures';
 import { hash } from './palette';
 import { Screen, sideScreenMaterial } from './Screen';
@@ -65,8 +65,8 @@ export class Workstation {
     reseed(h);
     this.screen = new Screen(h % 97);
     // Fixed colours so the whole desk bakes into one mesh.
-    const wood = clay('#c9a77f', { roughness: 0.75 });
-    const metal = clay('#9aa3ae', { roughness: 0.45 });
+    const wood = M.wood();
+    const metal = M.steel();
     const dark = clay('#2d3340');
     const screenOff = clay('#1b1f27', { roughness: 0.3 });
     const k = new Kit();
@@ -175,9 +175,9 @@ export class Workstation {
 
     // Chair: seat, back, armrests, gas lift, star base with casters.
     const ck = new Kit();
-    const fabric = clay(['#2d3340', '#3a4a5c', '#4a3f4f', '#2f4a45'][(h >> 5) % 4]);
-    ck.add(G.rbox(0.5, 0.08, 0.46, 0.04), fabric, 0, 0.46, 0.04);
-    ck.add(G.rbox(0.48, 0.52, 0.07, 0.05), fabric, 0, 0.8, 0.29, { rx: 0.08 });
+    const cloth = fabric(['#2d3340', '#3a4a5c', '#4a3f4f', '#2f4a45'][(h >> 5) % 4]);
+    ck.add(G.rbox(0.5, 0.08, 0.46, 0.04), cloth, 0, 0.46, 0.04);
+    ck.add(G.rbox(0.48, 0.52, 0.07, 0.05), cloth, 0, 0.8, 0.29, { rx: 0.08 });
     for (const sx of [-1, 1]) {
       ck.add(G.box(0.03, 0.18, 0.03), dark, sx * 0.26, 0.56, 0.1);
       ck.add(G.rbox(0.06, 0.03, 0.24, 0.012), dark, sx * 0.26, 0.66, 0.06);

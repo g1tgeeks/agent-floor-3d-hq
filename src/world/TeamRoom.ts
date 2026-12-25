@@ -26,11 +26,14 @@ import {
   reseed,
   serverRack,
   sideTable,
+  texturedBox,
   trashBin,
   waterCooler,
 } from './props';
-import { carpetTiles } from './textures';
+import { carpetTiles, rugWeave } from './textures';
 import { fit, makeCanvas, MONO_FONT, UI_FONT, wrap } from './text';
+
+import { dress } from './realism';
 
 const boardGeo = new PlaneGeometry(1.5, 0.95);
 const hitMat = new MeshBasicMaterial({ visible: false });
@@ -48,6 +51,7 @@ export class TeamRoom {
   private decor: Group | null = null;
   private carpetMat: MeshStandardMaterial;
   private rugMat: MeshStandardMaterial;
+  private bindingMat = new MeshStandardMaterial({ roughness: 1 });
   private signTex = makeCanvas(1024, 192);
   private decalTex = makeCanvas(1024, 256);
   private boardTex = makeCanvas(768, 480);
@@ -66,7 +70,9 @@ export class TeamRoom {
     this.id = team.id;
     this.hue = team.hue;
     this.carpetMat = new MeshStandardMaterial({ map: carpetTiles(), roughness: 1 });
-    this.rugMat = new MeshStandardMaterial({ roughness: 1 });
+    this.rugMat = new MeshStandardMaterial({ map: rugWeave(), roughness: 1 });
+    dress(this.carpetMat, 'dirty_carpet', { color: false, bump: 2 });
+    dress(this.rugMat, 'denim_fabric', { color: false });
     this.signMat = new MeshBasicMaterial({ map: this.signTex.texture, transparent: true });
     this.decalMat = new MeshBasicMaterial({ map: this.decalTex.texture, transparent: true, depthWrite: false, opacity: 0.9 });
     this.boardMat = new MeshStandardMaterial({ map: this.boardTex.texture, roughness: 0.5 });
@@ -105,7 +111,9 @@ export class TeamRoom {
     k.add(floorGeo(w, d, 1.0), this.carpetMat, 0, 0.008, 0, { cast: false });
     const rugW = podW + (r.hasLead ? 3.2 : 1.4);
     const rugX = r.hasLead ? podC - 1.0 : podC;
-    k.add(G.rbox(rugW, 0.012, 4.6, 0.04), this.rugMat, rugX, 0.014, -0.1, { cast: false });
+    // World-scaled UVs keep the weave the same size; a darker stitched edge frames it.
+    k.add(texturedBox(rugW + 0.16, 0.01, 4.76, 1), this.bindingMat, rugX, 0.012, -0.1, { cast: false });
+    k.add(texturedBox(rugW, 0.012, 4.6, 1), this.rugMat, rugX, 0.014, -0.1, { cast: false });
 
     // Back wall: credenza with printer, art leaning on it, a clock above (tall wall only).
     const credW = Math.min(2.4, Math.max(1.4, podW - 0.4));
@@ -210,7 +218,10 @@ export class TeamRoom {
   setTheme(theme: ThemeName) {
     const night = theme === 'dark';
     this.carpetMat.color.copy(teamColor(this.hue, theme));
-    this.rugMat.color.copy(teamAccent(this.hue)).multiplyScalar(night ? 0.35 : 0.75);
+    // The day lights wash pale pastels out to near white, so deepen them a little.
+    if (!night) this.carpetMat.color.offsetHSL(0, 0.08, -0.07);
+    this.rugMat.color.copy(teamAccent(this.hue)).multiplyScalar(night ? 0.38 : 0.82);
+    this.bindingMat.color.copy(teamAccent(this.hue)).multiplyScalar(night ? 0.16 : 0.38);
     this.signKey = '';
     this.boardKey = '';
   }
@@ -310,7 +321,7 @@ export class TeamRoom {
   dispose() {
     if (this.decor) disposeKit(this.decor);
     this.root.removeFromParent();
-    for (const m of [this.carpetMat, this.rugMat, this.signMat, this.decalMat, this.boardMat]) m.dispose();
+    for (const m of [this.carpetMat, this.rugMat, this.bindingMat, this.signMat, this.decalMat, this.boardMat]) m.dispose();
     for (const t of [this.signTex, this.decalTex, this.boardTex]) t.texture.dispose();
   }
 }

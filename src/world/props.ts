@@ -1,4 +1,5 @@
-import { BoxGeometry, DoubleSide, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, type BufferGeometry } from 'three';
+import { BoxGeometry, DoubleSide, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, type BufferGeometry, Matrix4, Quaternion, Vector3 } from 'three';
+import { modelParts, surfaceMat, type ModelId } from './realism';
 import { Kit } from './kit';
 import { clay, G, themedMat } from './materials';
 import { clockMaterial, posterMaterial } from './textures';
@@ -8,15 +9,28 @@ import { clockMaterial, posterMaterial } from './textures';
 
 // ---------------------------------------------------------------- materials
 
+/** Upholstery: a woven texture in the given colour. */
+export const fabric = (color: string) =>
+  surfaceMat('denim_fabric', color, { color: false }) ?? clay(color, { roughness: 0.95 });
+
+/** Place a scanned model standing at x,z. Returns false if it did not load. */
+function placeModel(k: Kit, id: ModelId, x: number, y: number, z: number, ry = 0, scale = 1) {
+  const parts = modelParts(id);
+  if (!parts) return false;
+  const at = new Matrix4().compose(new Vector3(x, y, z), new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), ry), new Vector3(scale, scale, scale));
+  for (const part of parts) k.addMatrix(part.geometry, part.material, at.clone().multiply(part.matrix), scale > 0.5);
+  return true;
+}
+
 export const M = {
   white: () => clay('#f4f5f7', { roughness: 0.55 }),
   offWhite: () => clay('#e6e8ec'),
   black: () => clay('#22252b', { roughness: 0.45 }),
   charcoal: () => clay('#3a3f48'),
   // Fixed colours bake into one batched mesh; night comes from the lighting.
-  steel: () => clay('#9aa3ae', { roughness: 0.45 }),
-  wood: () => clay('#c9a77f', { roughness: 0.75 }),
-  woodDark: () => clay('#8c6a4a', { roughness: 0.8 }),
+  steel: () => surfaceMat('metal_plate', '#c3cad2', { color: false, metalness: 0.75, bump: 0.3 }) ?? clay('#9aa3ae', { roughness: 0.45 }),
+  wood: () => surfaceMat('oak_veneer_01') ?? clay('#c9a77f', { roughness: 0.75 }),
+  woodDark: () => surfaceMat('oak_veneer_01', '#9a7a5c') ?? clay('#8c6a4a', { roughness: 0.8 }),
   wall: () => themedMat('wall'),
   pot: () => clay('#d9d3c9'),
   potDark: () => clay('#4a4f57'),
@@ -103,6 +117,7 @@ const pick = <T,>(list: T[]) => list[Math.floor(rand() * list.length)];
 // ---------------------------------------------------------------- plants
 
 export function plantTall(k: Kit, x: number, z: number, variant = Math.floor(rand() * 4)) {
+  if (placeModel(k, 'potted_plant_02', x, 0, z, rand() * Math.PI * 2, 1.7 + variant * 0.15)) return;
   k.push(x, 0, z, rand() * Math.PI);
   const potM = variant % 2 ? M.pot() : M.terracotta();
   k.add(G.cyl(0.24, 0.18, 0.5, 20), potM, 0, 0.25, 0);
@@ -139,6 +154,7 @@ export function plantTall(k: Kit, x: number, z: number, variant = Math.floor(ran
 }
 
 export function plantSmall(k: Kit, x: number, y: number, z: number) {
+  if (placeModel(k, 'potted_plant_04', x, y, z, rand() * 6, 1)) return;
   k.push(x, y, z, rand() * 3);
   k.add(G.cyl(0.07, 0.055, 0.12, 14), rand() > 0.5 ? M.pot() : M.terracotta(), 0, 0.06, 0);
   if (rand() > 0.5) {
@@ -164,6 +180,7 @@ export function hangingPlant(k: Kit, x: number, y: number, z: number) {
 // ---------------------------------------------------------------- storage
 
 export function bookshelf(k: Kit, x: number, z: number, ry: number, w = 1.0, h = 1.9) {
+  if (placeModel(k, 'wooden_bookshelf_worn', x, 0, z, ry, Math.min(w / 1.37, h / 2.06))) return;
   k.push(x, 0, z, ry);
   const wood = M.woodDark();
   const d = 0.34;
@@ -217,6 +234,7 @@ export function credenza(k: Kit, x: number, z: number, ry: number, w = 1.8) {
 }
 
 export function fileCabinet(k: Kit, x: number, z: number, ry: number) {
+  if (placeModel(k, 'drawer_cabinet', x, 0, z, ry, 0.58)) return;
   k.push(x, 0, z, ry);
   k.add(G.rbox(0.46, 1.05, 0.55, 0.02), M.charcoal(), 0, 0.525, 0);
   for (let i = 0; i < 3; i++) {
@@ -238,6 +256,7 @@ export function boxes(k: Kit, x: number, z: number, ry: number) {
 // ---------------------------------------------------------------- seating
 
 export function sofa(k: Kit, x: number, z: number, ry: number, w = 2.0, color = pick(FABRICS)) {
+  if (placeModel(k, 'sofa_02', x, 0, z, ry, w / 1.81)) return;
   k.push(x, 0, z, ry);
   const f = clay(color, { roughness: 0.95 });
   const seats = Math.max(2, Math.round(w / 0.75));
@@ -256,6 +275,7 @@ export function sofa(k: Kit, x: number, z: number, ry: number, w = 2.0, color = 
 }
 
 export function armchair(k: Kit, x: number, z: number, ry: number, color = pick(FABRICS)) {
+  if (placeModel(k, 'modern_arm_chair_01', x, 0, z, ry, 0.95)) return;
   k.push(x, 0, z, ry);
   const f = clay(color, { roughness: 0.95 });
   k.add(G.rbox(0.8, 0.2, 0.78, 0.05), f, 0, 0.26, 0);
@@ -290,6 +310,7 @@ export function beanbag(k: Kit, x: number, z: number, color = pick(FABRICS)) {
 // ---------------------------------------------------------------- tables
 
 export function coffeeTable(k: Kit, x: number, z: number, ry: number, w = 1.0, d = 0.55) {
+  if (placeModel(k, 'modern_coffee_table_01', x, 0, z, ry, w / 1.2)) return;
   k.push(x, 0, z, ry);
   k.add(G.rbox(w, 0.05, d, 0.02), M.wood(), 0, 0.4, 0);
   k.add(G.rbox(w - 0.1, 0.02, d - 0.1, 0.01), M.woodDark(), 0, 0.15, 0);
