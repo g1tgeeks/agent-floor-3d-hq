@@ -11,7 +11,7 @@ const SEAT_H = 0.5;
 const STAND_H = 0.78;
 const WALK_SPEED = 1.7;
 
-type Mode = 'walking' | 'seated' | 'leaving' | 'gone';
+type Mode = 'walking' | 'seated' | 'away' | 'leaving' | 'gone';
 
 // ---------------------------------------------------------------- badges
 // Shared canvas textures for the floating attention badges.
@@ -111,6 +111,10 @@ export class Character {
   private gestureUntil = 0;
   private phase: number;
   private onGone?: () => void;
+  private cup: Group;
+  private onArrive?: () => void;
+  /** Which way to face once there, while away from the desk. */
+  private awayYaw: number | null = null;
 
   constructor(agent: Agent) {
     this.id = agent.id;
@@ -177,6 +181,16 @@ export class Character {
     }
 
     this.root.add(this.body);
+
+    // A coffee cup in the right hand, only out on a break.
+    const k = new Kit();
+    const china = clay('#f6f1e7', { roughness: 0.35 });
+    k.add(G.cyl(0.055, 0.045, 0.11, 12), china, 0, -0.34, -0.09);
+    k.add(G.cyl(0.046, 0.046, 0.005, 12), clay('#4b2e1e'), 0, -0.282, -0.09, { cast: false });
+    k.add(G.box(0.05, 0.05, 0.015), china, 0.065, -0.34, -0.09, { cast: false });
+    this.cup = k.build();
+    this.cup.visible = false;
+    this.armR.add(this.cup);
 
     // Status ring on the floor (semantic: colour = status).
     this.statusMat = new MeshBasicMaterial({ color: STATUS_COLORS.idle, transparent: true, opacity: 0.55, depthWrite: false, toneMapped: false });
@@ -283,6 +297,39 @@ export class Character {
     this.speed = this.paceFor(this.path);
   }
 
+  /** Get up and walk the given points (already in the parent's frame). */
+  walkTo(points: [number, number][], yaw: number | null, onArrive?: () => void) {
+    this.mode = 'away';
+    this.path = points.map(([x, z]) => new Vector3(x, 0, z));
+    this.speed = this.paceFor(this.path);
+    this.awayYaw = yaw;
+    this.onArrive = onArrive;
+    this.refreshBadge();
+  }
+
+  /** Back at the desk. */
+  sitDown() {
+    this.mode = 'seated';
+    this.path = [];
+    this.onArrive = undefined;
+    this.refreshBadge();
+  }
+
+  /** Leave the building from wherever they are. */
+  leaveFrom(points: [number, number][], onGone: () => void) {
+    this.mode = 'leaving';
+    this.onGone = onGone;
+    this.onArrive = undefined;
+    this.path = points.map(([x, z]) => new Vector3(x, 0, z));
+    this.speed = this.paceFor(this.path);
+    this.refreshBadge();
+  }
+
+  /** Points still to walk. */
+  remaining() {
+    return this.path.length;
+  }
+
   /** Turn to face a world-space point for a moment (talking / listening). */
   lookAtWorld(point: Vector3, seconds = 2.4, gesture = false) {
     this.lookTarget = point.clone();
@@ -297,13 +344,24 @@ export class Character {
     this.statusMat.color.set(STATUS_COLORS[status]);
     if (status === 'done' && prev !== 'done') this.hop.velocity = 5.5;
     if (status === 'error' && prev !== 'error') this.shake = 1;
-    const kind = status === 'waiting' || status === 'error' || status === 'done' || status === 'thinking' ? status : null;
+    this.refreshBadge();
+  }
+
+  private refreshBadge() {
+    const status = this.status;
+    // On a break a finished agent wears a tick, so it never looks like one that needs you.
+    const kind =
+      status === 'waiting' || status === 'error' || status === 'done' || status === 'thinking'
+        ? status
+        : status === 'idle' && this.mode === 'away'
+          ? 'done'
+          : null;
     if (kind !== this.badgeKind) {
       this.badgeKind = kind;
       if (kind) {
         this.badge.material = badge(kind);
         this.badgeScale.value = 0;
-        this.badgeScale.target = kind === 'thinking' ? 0.34 : 0.44;
+        this.badgeScale.target = kind === 'thinking' ? 0.34 : kind === 'waiting' ? 0.66 : 0.4;
       } else this.badgeScale.target = 0;
     }
   }
@@ -328,7 +386,7 @@ export class Character {
 
     // ---- locomotion
     let moving = false;
-    if ((this.mode === 'walking' || this.mode === 'leaving') && this.sitAmount < 0.05) {
+    if ((this.mode === 'walking' || this.mode === 'leaving' || this.mode === 'away') && this.sitAmount < 0.05) {
       const target = this.path[0];
       if (target) {
         const pos = this.root.position;
@@ -350,7 +408,11 @@ export class Character {
       }
       if (!this.path.length) {
         if (this.mode === 'walking') this.mode = 'seated';
-        else {
+        else if (this.mode === 'away') {
+          const done = this.onArrive;
+          this.onArrive = undefined;
+          done?.();
+        } else {
           this.fade.target = 0;
           if (this.fade.value < 0.03) {
             this.mode = 'gone';
@@ -378,6 +440,7 @@ export class Character {
       const p = this.root.parent ? this.root.parent.worldToLocal(this.lookTarget.clone()) : this.lookTarget;
       yawTarget = Math.atan2(-(p.x - this.root.position.x), -(p.z - this.root.position.z));
     }
+    if (this.mode === 'away' && !this.path.length) yawTarget = this.awayYaw;
     if (yawTarget !== null) this.root.rotation.y = dampAngle(this.root.rotation.y, yawTarget, 6, dt);
 
     // ---- posture
@@ -406,7 +469,18 @@ export class Character {
 
     // Arms
     let lx = 0, rx = 0, lz = 0, rz = 0;
-    if (moving) {
+    this.cup.visible = this.mode === 'away';
+    if (this.mode === 'away') {
+      // Cup in the right hand, a sip now and then; wave the left if you are needed.
+      const sip = !moving && Math.sin(t * 1.1 + this.phase) > 0.8;
+      rx = sip ? 2.25 : 1.1;
+      rz = sip ? -0.55 : -0.1;
+      lx = moving ? -swing * 0.8 : 0.1;
+      if (waiting && !moving) {
+        lz = -2.7 - Math.sin(t * 9) * 0.28 * k;
+        lx = 0.1;
+      }
+    } else if (moving) {
       lx = -swing * 0.8;
       rx = swing * 0.8;
     } else if (working) {

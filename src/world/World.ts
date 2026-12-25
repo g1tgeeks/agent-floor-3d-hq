@@ -33,6 +33,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { Agent, Effect, WorldState } from '../../shared/protocol';
 import { Character, findAgentId, PICK_LAYER } from './Character';
 import { Courier } from './Courier';
+import { BREAK_DELAY, breakRoute, wantsBreak, wayBack, wayOut, type Step } from './breaks';
 import { computeLayout, SeatBook, type BuildingLayout, type RoomLayout } from './layout';
 import { Building } from './Building';
 import { ServerRoom } from './ServerRoom';
@@ -46,6 +47,12 @@ import { setDeskLamps, Workstation } from './Workstation';
 
 interface Seated {
   character: Character;
+  /** Has been busy since it arrived, so being idle now means it finished. */
+  worked?: boolean;
+  /** When it started wanting a break. */
+  since?: number;
+  /** Out for coffee: the walk there, and whether it is on its way home. */
+  coffee?: { route: Step[]; yaw: number; slot: number; returning: boolean };
   desk: Workstation;
   team: string;
   leaving: boolean;
@@ -103,6 +110,7 @@ export class World {
     return this.plan?.rooms ?? new Map();
   }
   private book = new SeatBook();
+  private planKey = '';
   private state: WorldState | null = null;
   private theme: ThemeName = 'light';
   private reduced = prefersReducedMotion();
@@ -216,6 +224,7 @@ export class World {
     const p = PALETTES[theme];
     this.scene.background = skyTexture(p.skyHorizon, p.sky);
     this.scene.fog = new Fog(p.sky, 80, 260);
+    this.setFog();
     this.groundMat.color.set(p.floor);
     this.hemi.color.set(p.hemiSky);
     this.hemi.groundColor.set(p.hemiGround);
@@ -319,11 +328,17 @@ export class World {
         s.character.setSeat(seat);
       }
       s.character.setStatus(agent.status);
+      if (agent.status === 'working' || agent.status === 'thinking') s.worked = true;
       if (agent.status === 'offline' && !s.leaving) this.depart(agent.id);
     }
 
     // Departures: anyone no longer in state walks out.
     for (const id of this.agents.keys()) if (!state.agents[id]) this.depart(id);
+    // The building moved under anyone who is out: put them where they were heading.
+    if (this.plan.key !== this.planKey) {
+      this.planKey = this.plan.key;
+      for (const s of this.agents.values()) if (s.coffee && !s.leaving) this.replace(s);
+    }
 
     this.refreshRooms();
     this.shadowDirty = true;
@@ -361,6 +376,14 @@ export class World {
     // Walk back out the way they came: through the office door, down the corridor, out the front.
     const exit: [number, number][] = room ? [...room.entry].reverse() : [[0, 6]];
     if (this.reduced) return this.dropAgent(id);
+    if (s.coffee && this.plan) {
+      const { route, returning } = s.coffee;
+      const left = s.character.remaining();
+      const back = returning ? route.slice(0, left).reverse() : wayBack(route, left);
+      s.coffee = undefined;
+      s.character.leaveFrom(wayOut(this.plan, back.length ? back : [route[0]]), () => this.dropAgent(id));
+      return;
+    }
     s.character.leave(exit, () => this.dropAgent(id));
   }
 
@@ -522,11 +545,26 @@ export class World {
     const dir = (this.portrait ? new Vector3(0.15, 1.5, 1) : new Vector3(0.55, 0.95, 1)).normalize();
     const dist = this.fitDistance([{ x: b.cx, z: b.cz, w: b.w, d: b.d }], target, dir, 0.97);
     const position = target.clone().add(dir.multiplyScalar(Math.max(dist, 12)));
+    // Big floors need a longer zoom, and fog that starts behind the building.
+    this.controls.maxDistance = Math.max(110, dist * 1.4);
+    this.camera.far = Math.max(400, dist * 4);
+    this.camera.updateProjectionMatrix();
+    this.reach = dist;
+    this.setFog();
     if (instant) {
       this.controls.target.copy(target);
       this.camera.position.copy(position);
       this.flight = null;
     } else this.flyTo(target, position, null);
+  }
+
+  private reach = 0;
+
+  private setFog() {
+    const fog = this.scene.fog as Fog | null;
+    if (!fog) return;
+    fog.near = Math.max(80, this.reach * 1.2);
+    fog.far = fog.near + 180;
   }
 
   private flyTo(target: Vector3, position: Vector3, follow: string | null) {
@@ -576,10 +614,12 @@ export class World {
     cam.top = half;
     cam.bottom = -half;
     cam.near = 1;
-    cam.far = 120;
+    // A big floor needs the sun further off, or its far side falls outside the shadow.
+    const far = Math.max(1, half / 32);
+    cam.far = 120 * far;
     cam.updateProjectionMatrix();
     this.sun.target.position.set(b.cx, 0, b.cz);
-    this.sun.position.set(b.cx + 16, 28, b.cz + 12);
+    this.sun.position.set(b.cx + 16 * far, 28 * far, b.cz + 12 * far);
   }
 
   // ---------------------------------------------------------------- pointer
@@ -622,6 +662,7 @@ export class World {
     // Only hit boxes live on the pick layer: one box per agent, one slab per office.
     this.raycaster.layers.set(PICK_LAYER);
     const roots = [...this.rooms.values()].map((r) => r.root);
+    for (const s of this.agents.values()) if (s.coffee) roots.push(s.character.root);
     const hits = this.raycaster.intersectObjects(roots, true);
     for (const h of hits) {
       const agent = findAgentId(h.object);
@@ -642,6 +683,73 @@ export class World {
   }
 
   // ---------------------------------------------------------------- frame
+
+  // ---------------------------------------------------------------- coffee breaks
+
+  /** Send finished and waiting agents to the kitchen, and bring them back for work. */
+  private tendBreak(s: Seated, agent: Agent) {
+    if (s.leaving) return;
+    const want = wantsBreak(agent.status, agent.activity, Boolean(s.worked));
+    if (!want) s.since = undefined;
+    else s.since ??= this.elapsed;
+    const trip = s.coffee;
+    if (!trip) {
+      if (want && s.character.mode === 'seated' && this.elapsed - s.since! >= BREAK_DELAY) this.goForCoffee(s, agent.id);
+    } else if (!want && !trip.returning) {
+      trip.returning = true;
+      s.character.walkTo(wayBack(trip.route, s.character.remaining()), null, () => this.sitHome(s));
+    } else if (want && trip.returning) {
+      trip.returning = false;
+      s.character.walkTo(trip.route.slice(s.character.remaining()), trip.yaw);
+    }
+  }
+
+  private goForCoffee(s: Seated, id: string) {
+    const room = this.layout.get(s.team);
+    const seat = room?.seats.get(id);
+    if (!this.plan || !room || !seat) return;
+    const busy = new Set([...this.agents.values()].map((a) => a.coffee?.slot));
+    let slot = 0;
+    while (busy.has(slot)) slot++;
+    const way = breakRoute(this.plan, room, seat, slot);
+    if (!way) return;
+    s.coffee = { route: way.steps, yaw: way.yaw, slot, returning: false };
+    // Away from the desk it walks in world space, not inside its office.
+    this.scene.attach(s.character.root);
+    if (this.reduced) {
+      const [x, z] = way.steps[way.steps.length - 1];
+      s.character.root.position.set(x, 0, z);
+      s.character.walkTo([], way.yaw);
+    } else s.character.walkTo(way.steps.slice(1), way.yaw);
+  }
+
+  private sitHome(s: Seated) {
+    const id = s.character.id;
+    const room = this.layout.get(s.team);
+    const seat = room?.seats.get(id);
+    const office = this.rooms.get(s.team);
+    s.coffee = undefined;
+    if (!room || !seat || !office) return;
+    const yaw = s.character.root.rotation.y - room.yaw;
+    office.floor.add(s.character.root);
+    s.character.root.position.set(seat.x, 0, seat.z);
+    s.character.root.rotation.set(0, yaw, 0);
+    s.character.sitDown();
+    s.character.setSeat(seat);
+  }
+
+  /** After a rebuild, drop someone on break straight onto the new floor plan. */
+  private replace(s: Seated) {
+    const trip = s.coffee!;
+    const room = this.layout.get(s.team);
+    const seat = room?.seats.get(s.character.id);
+    const way = this.plan && room && seat ? breakRoute(this.plan, room, seat, trip.slot) : null;
+    if (!way || trip.returning) return this.sitHome(s);
+    trip.route = way.steps;
+    const [x, z] = way.steps[way.steps.length - 1];
+    s.character.root.position.set(x, 0, z);
+    s.character.walkTo([], way.yaw);
+  }
 
   /** Screen positions above each head, for the HTML name tags. */
   anchors(): Anchor[] {
@@ -691,6 +799,7 @@ export class World {
       s.character.update(dt, this.elapsed, this.reduced);
       const agent = this.state?.agents[id];
       if (agent) {
+        this.tendBreak(s, agent);
         // Monitors are canvas textures: only redraw the ones you can actually read.
         const near = this.screenBudget > 0 && this.isNear(s.character.root);
         if (near) this.screenBudget--;

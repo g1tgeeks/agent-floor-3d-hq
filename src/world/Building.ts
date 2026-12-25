@@ -43,22 +43,23 @@ import {
 } from './props';
 import { clay } from './materials';
 import { grass, logoMaterial, paving, planks, terrazzo } from './textures';
-import { CORRIDOR, LOBBY_WIDTH, OFFICE_D, SEGMENT, WALL_H, type AmenityKind, type BuildingLayout } from './layout';
+import { LOBBY_WIDTH, OFFICE_D, SEGMENT, WALL_H, type AmenityKind, type BuildingLayout } from './layout';
 
 const T = 0.16; // wall thickness
 const LOW = 0.55; // cut-away walls on the camera side
 const SILL = 0.85;
 const HEAD = 2.45;
 const YARD = 22; // lawn beyond the walls
-const DEPTH = CORRIDOR + OFFICE_D * 2;
-const Z0 = -DEPTH / 2;
-const Z1 = DEPTH / 2;
 
 interface Unit {
   id: string;
   kind: 'office' | AmenityKind;
   side: 'north' | 'south';
   x0: number;
+  /** World z of the row it sits in. */
+  z: number;
+  /** In the northmost row, where the back wall is the tall outside one. */
+  tall: boolean;
   w: number;
   /** Door position measured from the unit's west edge. */
   door?: number;
@@ -89,6 +90,8 @@ export class Building {
   private units = new Map<string, Section>();
   private lobby: Section | null = null;
   private theme: ThemeName = 'light';
+  /** The floor's depth and corridors; when they change the whole shell is redrawn. */
+  private footprint = '';
 
   // Tall exterior walls get their own material instances so they can fade.
   private wallFade = new MeshStandardMaterial({ roughness: 0.9, transparent: true });
@@ -110,6 +113,15 @@ export class Building {
     this.layout = L;
     const t0 = performance.now();
     let built = 0;
+
+    const footprint = `${(L.z1 - L.z0).toFixed(2)}|${L.corridorW.toFixed(2)}`;
+    if (footprint !== this.footprint) {
+      this.footprint = footprint;
+      for (const sec of [...this.segments.values(), ...this.units.values(), this.cap, this.lobby]) if (sec) this.drop(sec);
+      this.segments.clear();
+      this.units.clear();
+      this.cap = this.lobby = null;
+    }
 
     if (!this.lobby) {
       this.lobby = this.buildLobby();
@@ -139,16 +151,16 @@ export class Building {
 
     const seen = new Set<string>();
     for (const u of this.unitsOf(L)) {
-      const key = `${u.kind}|${u.side}|${u.w.toFixed(2)}|${u.door?.toFixed(2) ?? '-'}|${u.id}`;
+      const key = `${u.kind}|${u.side}|${u.tall}|${u.w.toFixed(2)}|${u.door?.toFixed(2) ?? '-'}|${u.id}`;
       seen.add(u.id);
       const existing = this.units.get(u.id);
       if (existing && existing.key === key) {
-        existing.group.position.x = u.x0;
+        existing.group.position.set(u.x0, 0, u.z);
         continue;
       }
       if (existing) this.drop(existing);
       const sec = this.buildUnit(u, key);
-      sec.group.position.x = u.x0;
+      sec.group.position.set(u.x0, 0, u.z);
       this.units.set(u.id, sec);
       built++;
     }
@@ -197,7 +209,7 @@ export class Building {
     const L = this.layout;
     if (!L) return [];
     const spots = [new Vector3(L.lobby.x, 2.9, 0)];
-    for (const a of L.amenities) if (a.kind !== 'booths') spots.push(new Vector3(a.rect.x, 2.9, a.rect.z));
+    for (const a of L.amenities) if (a.kind !== 'booths' && a.kind !== 'games') spots.push(new Vector3(a.rect.x, 2.9, a.rect.z));
     return spots;
   }
 
@@ -217,11 +229,11 @@ export class Building {
     for (const r of L.rooms.values()) {
       const x0 = r.x - r.w / 2;
       const doorWorld = r.x + (r.side === 'north' ? r.doorX : -r.doorX);
-      out.push({ id: `office:${r.team.id}`, kind: 'office', side: r.side, x0, w: r.w, door: doorWorld - x0 });
+      out.push({ id: `office:${r.team.id}`, kind: 'office', side: r.side, x0, z: r.z, tall: false, w: r.w, door: doorWorld - x0 });
     }
     for (const a of L.amenities) {
       const open = a.kind === 'kitchen' || a.kind === 'lounge' || a.kind === 'games';
-      out.push({ id: `amenity:${a.side}:${a.kind}`, kind: a.kind, side: a.side, x0: a.rect.x - a.rect.w / 2, w: a.rect.w, door: open ? undefined : a.rect.w / 2, open });
+      out.push({ id: `amenity:${a.cell}`, kind: a.kind, side: a.side, x0: a.rect.x - a.rect.w / 2, z: a.rect.z, tall: a.rect.z - OFFICE_D / 2 < L.z0 + 0.1, w: a.rect.w, door: open ? undefined : a.rect.w / 2, open });
     }
     return out;
   }
@@ -237,6 +249,8 @@ export class Building {
     const w = b - a;
     const cx = (a + b) / 2;
     const wingStart = L.x0 + LOBBY_WIDTH;
+    const { z0: Z0, z1: Z1 } = L;
+    const DEPTH = Z1 - Z0;
 
     if (w > 0.01) {
       k.add(floorGeo(w, YARD, 2.2), this.floors.grass, cx, -0.2, Z0 - 3 - YARD / 2, { cast: false });
@@ -248,8 +262,19 @@ export class Building {
       // Corridor floor and lights (east of the lobby only).
       const ca = Math.max(a, wingStart);
       if (b > ca) {
-        k.add(floorGeo(b - ca, CORRIDOR, 2.2), this.floors.planks, (ca + b) / 2, 0.005, 0, { cast: false });
-        for (let x = wingStart + 2; x < b; x += 4.4) if (x >= ca) pendant(k, x, 0, 2.5, '#f1e6d3');
+        for (const z of L.corridors) {
+          k.add(floorGeo(b - ca, L.corridorW, 2.2), this.floors.planks, (ca + b) / 2, 0.005, z, { cast: false });
+          for (let x = wingStart + 2; x < b; x += 4.4) if (x >= ca) pendant(k, x, z, 2.5, '#f1e6d3');
+        }
+        // Rows that sit back to back share a half-height wall with glass above.
+        for (const z of L.backWalls) {
+          const len = b - ca;
+          const mid = (ca + b) / 2;
+          k.add(G.box(len, 1.05, T), M.wall(), mid, 0.525, z);
+          k.add(G.box(len, 0.04, T + 0.03), M.woodDark(), mid, 1.072, z, { cast: false });
+          k.add(G.box(len, 1.6, 0.04), glassMat, mid, 1.9, z, { cast: false });
+          k.add(G.box(len, 0.05, 0.08), M.charcoal(), mid, 2.7, z);
+        }
       }
 
       // South cut-away wall with a wooden cap.
@@ -257,7 +282,7 @@ export class Building {
       k.add(G.box(w, 0.05, T + 0.06), M.woodDark(), cx, LOW + 0.025, Z1 + T / 2, { cast: false });
 
       // North wall with windows; fades when the camera goes behind it.
-      this.windowRun(tk, a, b);
+      this.windowRun(tk, a, b, Z0);
 
       // Garden on a fixed grid so neighbouring segments line up.
       for (let x = Math.ceil((a - L.x0 - 1.6) / 6.6) * 6.6 + L.x0 + 1.6; x < b; x += 6.6) {
@@ -286,7 +311,7 @@ export class Building {
   }
 
   /** North wall between a and b: sill, head, piers and glass, bays of about 2.2 m. */
-  private windowRun(k: Kit, a: number, b: number) {
+  private windowRun(k: Kit, a: number, b: number, Z0: number) {
     if (b - a < 0.05) return;
     const z = Z0 - T / 2;
     const bays = Math.max(1, Math.round((b - a) / 2.2));
@@ -313,6 +338,8 @@ export class Building {
     const wk = new Kit();
     const x0 = L.x0;
     const lx = x0 + LOBBY_WIDTH / 2;
+    const { z0: Z0, z1: Z1 } = L;
+    const DEPTH = Z1 - Z0;
 
     // Street: lawn and plaza west of the building, a path to the door, steps.
     k.add(floorGeo(YARD + 6, DEPTH + 6 + YARD * 2, 2.2), this.floors.grass, x0 - 3 - YARD / 2, -0.2, 0, { cast: false });
@@ -378,7 +405,7 @@ export class Building {
     for (const x of [lx - 2.5, lx + 0.6, lx + 3.4]) pendant(k, x, Z0 + 3.6, 2.4, '#ff5f2e');
     hangingPlant(k, lx - 3.4, Z1 - 2.4, 2.0);
     hangingPlant(k, lx + 4.3, -4.2, 2.1);
-    for (const z of [-CORRIDOR / 2, CORRIDOR / 2]) k.add(G.rbox(0.4, WALL_H, 0.4, 0.04), M.offWhite(), x0 + LOBBY_WIDTH, WALL_H / 2, z);
+    for (const z of L.corridors.flatMap((c) => [c - L.corridorW / 2, c + L.corridorW / 2])) k.add(G.rbox(0.4, WALL_H, 0.4, 0.04), M.offWhite(), x0 + LOBBY_WIDTH, WALL_H / 2, z);
 
     return this.add({ key: 'lobby', group: k.build(), tall: wk.build() });
   }
@@ -389,9 +416,9 @@ export class Building {
   private buildUnit(u: Unit, key: string): Section {
     reseed(hash(key));
     const k = new Kit();
-    const zWall = u.side === 'north' ? -CORRIDOR / 2 : CORRIDOR / 2;
-    const zFar = u.side === 'north' ? Z0 : Z1;
-    const zMid = (zWall + zFar) / 2;
+    const zWall = u.side === 'north' ? OFFICE_D / 2 : -OFFICE_D / 2;
+    const zFar = -zWall;
+    const zMid = 0;
     this.partition(k, 0, zWall, zFar);
     if (u.open) {
       this.glassRun(k, 0, 0.9, zWall);
@@ -413,7 +440,7 @@ export class Building {
       const floorMat =
         u.kind === 'server' ? clay('#3a414d') : u.kind === 'kitchen' ? this.floors.terrazzo : u.kind === 'meeting' ? this.floors.carpetGrey : u.kind === 'games' ? this.floors.rubber : this.floors.planks;
       k.add(floorGeo(u.w, OFFICE_D, u.kind === 'kitchen' ? 2.4 : 2.2), floorMat, u.w / 2, 0.005, zMid, { cast: false });
-      this.furnishAmenity(k, u.kind, u.side, u.w, zMid);
+      this.furnishAmenity(k, u.kind, u.side, u.tall, u.w, zMid);
     }
     return this.add({ key, group: k.build() });
   }
@@ -442,11 +469,10 @@ export class Building {
     for (let i = 0; i <= posts; i++) k.add(G.box(0.08, 1.6, 0.05), M.charcoal(), x, 1.9, zFrom + ((zTo - zFrom) * i) / posts);
   }
 
-  private furnishAmenity(k: Kit, kind: AmenityKind, side: 'north' | 'south', w: number, zMid: number) {
+  private furnishAmenity(k: Kit, kind: AmenityKind, side: 'north' | 'south', tall: boolean, w: number, zMid: number) {
     const yaw = side === 'north' ? 0 : Math.PI;
     const d = OFFICE_D;
     const back = -d / 2;
-    const tall = side === 'north';
     k.push(w / 2, 0, zMid, yaw);
     switch (kind) {
       case 'kitchen': {
