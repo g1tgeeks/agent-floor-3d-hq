@@ -97,7 +97,8 @@ export class ServerRoom {
     signMesh.position.set(0, 2.72, -DEPTH / 2 + 0.14);
     this.graph.position.y = HEIGHT;
     // A readout floating above the graph, always turned to the camera.
-    this.screenSprite = new Sprite(new SpriteMaterial({ map: this.screen.texture, transparent: true, depthWrite: false }));
+    this.screenSprite = new Sprite(new SpriteMaterial({ map: this.screen.texture, transparent: true, depthTest: false, depthWrite: false }));
+    this.screenSprite.renderOrder = 4; // over the sign behind it
     this.screenSprite.scale.set(4.8, 1.4, 1);
     this.screenSprite.position.y = 4.3;
     this.screenSprite.visible = false;
